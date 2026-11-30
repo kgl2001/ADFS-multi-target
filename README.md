@@ -99,11 +99,15 @@ that is adapted for the Model B.
 bbcSCSI_ID and masSCSI_ID are ADFS 1.30 and 1.50 with hard drive n at SCSI ID n, LUN 0,
 instead of LUN n of an ACB-4000 type controller at SCSI ID 0. This is for SCSI drives that
 have their own controller, and for SCSI2SD, BlueSCSI and the like. It's the SCSI_IDS
-option in the SCSI driver, and bit 3 of the version's last digit marks it (1.38, 1.58).
+option in the SCSI driver. The version number follows the bit layout of the last digit
+described in src/adfs.asm (bit 0 preserve context, bits 1-2 the drivers); bit 3, unused
+until now, marks the SCSI ID builds (1.38, 1.58). With the floppy drivers, hard drives
+are 0-3, at SCSI IDs 0-3.
 
 - Selecting an ID with nothing there times out after about 120ms, and the access fails
   with 'Not found' (error &25, as the ACB-4000 gives for a missing LUN). It's tried twice,
-  not 16 times like other errors, so a missing drive costs about 1/4 second. *BYE parks
+  not 16 times like other errors, so a missing drive costs under half a second (43cs
+  measured for *MOUNT). *BYE parks
   drives 3 to 0 once each.
 - The LUN bits are cleared in every command (CDB byte 1), and Request Sense is sent to the
   failing drive's ID.
@@ -126,7 +130,9 @@ SCSI_IDS (1.38). One link makes both images of each:
 | x+1   | bbcADFS_ID_IB_hi.rom          | ADFS138IBH    |
 
 - Bank x (0-14) must be write-enabled sideways RAM; if it isn't, ADFS switches itself off.
-  Bank x+1 can be RAM or ROM. Nothing in it is IntegraB-specific.
+  Bank x+1 can be RAM or ROM. Nothing in it is IntegraB-specific, though so far it has
+  only been tested on an IntegraB. "ib" is added to the version text only; the version
+  byte in the ROM header is the same as the single-ROM build's (&30, &38).
 - Unlike the split VFS, the halves don't call each other: almost all ADFS code uses the
   workspace, which the upper bank can't see. Instead, the filing system calls (OSFILE,
   OSFIND, OSARGS, OSBGET/OSBPUT), the disc drivers and the service calls stay in bank x,

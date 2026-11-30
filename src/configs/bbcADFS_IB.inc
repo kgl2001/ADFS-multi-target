@@ -4,7 +4,7 @@ __CONFIG_INC__:
 ; Build file for BBC ADFS with SCSI drivers, split over two sideways banks so
 ; that it doesn't raise PAGE
 ; --------------------------------------------------------------------------
-; ADFS 1.30 (floppy + SCSI) for a Model B with sideways RAM, e.g. an IntegraB.
+; ADFS 1.30 (floppy + SCSI) for a Model B with sideways RAM (not IntegraB-specific).
 ; Two images, made by one link (see src/OVL.asm):
 ;   bbcADFS_IB.rom    (ADFS130IBL) - the filing system and all its
 ;                     workspace; sideways RAM bank x, write-enabled

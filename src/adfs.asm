@@ -183,7 +183,7 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;		 |01----IDE drivers
 ;		 |10----reserved
 ;		 |11----User port MMC drivers
-;		 +------SCSI drives at SCSI IDs 0-7, not LUNs (SCSI_IDS)
+;		 +------SCSI drives at SCSI IDs, not LUNs (SCSI_IDS)
 .endif
 ;;;;; NOTE: currently the ELK_MINCE_COMPACT forces version 1.30
 
@@ -222,7 +222,7 @@ L8000:		.byte	$00,$00,$00			; No language entry
 		.byte	'E'
 .endif
 .if .def(VFS_MODELB) || .def(SWRAM_SPLIT)
-		.byte	"ib"				; Model B + IntegraB build
+		.byte	"ib"				; Model B sideways RAM build (VFS: IntegraB)
 .endif
 L8017:		.byte	$00				; Copyright string
 .ifdef AUTOHAZEL
@@ -532,8 +532,10 @@ starMOUNTck:
 .ifdef SCSI_IDS
 ; Set SCSI to command mode - one device per SCSI ID
 ; -------------------------------------------------
-; Hard drive n (0-7) is the device at SCSI ID n, LUN 0, rather than LUN n of
-; the controller at ID 0.  A = drive byte (drive number in b5-b7).
+; Hard drive n is the device at SCSI ID n, LUN 0, rather than LUN n of the
+; controller at ID 0.  A = drive byte (drive number in b5-b7).  With the floppy
+; drivers (all current builds) drives 4-7 are floppies, so the hard drives are
+; 0-3 at SCSI IDs 0-3.
 ;
 ; SCSI_StartCommand returns Y=0.  If nothing answers the selection it drops
 ; its own return address and returns from its caller with A=&25 ('Bad

@@ -5,7 +5,7 @@ __CONFIG_INC__:
 ; that it doesn't raise PAGE
 ; --------------------------------------------------------------------------
 ; ADFS 1.38 (floppy + SCSI, drives at SCSI IDs 0-3 - see bbcSCSI_ID.inc) for a
-; Model B with sideways RAM, e.g. an IntegraB.
+; Model B with sideways RAM (not IntegraB-specific).
 ; Two images, made by one link (see src/OVL.asm):
 ;   bbcADFS_ID_IB.rom    (ADFS138IBL) - the filing system and all its
 ;                     workspace; sideways RAM bank x, write-enabled
