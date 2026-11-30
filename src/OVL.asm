@@ -1,0 +1,406 @@
+;*******************************************************************************
+;* OVL.asm - overlays for an ADFS split over two sideways banks (SWRAM_SPLIT)  *
+;*                                                                             *
+;* Why overlays, rather than far calls as in the split VFS (VFS_Far.asm):      *
+;* almost every ADFS routine reads or writes the workspace, which is in the    *
+;* lower bank, and code running in the upper bank couldn't see it.  So the     *
+;* filing system core (OSFILE, OSFIND, OSARGS, OSBGET/OSBPUT, the disc         *
+;* drivers, service calls) and all the workspace stay in the lower bank, and   *
+;* the parts that are only used now and then are kept in the upper bank and   *
+;* copied into an area at the top of the lower bank's code when they're        *
+;* wanted (OvlLoad).  Each overlay is linked to run there.  The lower bank     *
+;* must be write-enabled sideways RAM; the upper bank can be RAM or ROM.       *
+;*                                                                             *
+;* Lower bank x:   &8000 core code, then the overlay area, up to &B0FF         *
+;*                 &B100-&BEFF static workspace, &BF00 private workspace       *
+;* Upper bank x+1: &8000 header ("ADFS overlays"), then the overlay images     *
+;*                                                                             *
+;* The first byte of the overlay area is the number of the overlay that's in   *
+;* it (0 = none, &FF = the upper bank is missing).  It's written last, so an   *
+;* overlay cut short by BREAK is never taken as loaded.  OVL_Reset, called at  *
+;* every reset, checks for the upper bank and empties the area.                *
+;*                                                                             *
+;* Rules that keep this safe:                                                  *
+;*  - lower bank code only gets into an overlay through OvlEnter stubs or      *
+;*    OvlLoad, never by calling or branching into the overlay area itself      *
+;*  - overlays only call into the lower bank, never into another overlay       *
+;*    (these two are checked by scripts/ovlcheck.py, "make check")             *
+;*  - code never falls through an OVL or OVLEND marker in adfs.asm: where it   *
+;*    did, there's a JMP under .ifdef SWRAM_SPLIT; a branch from an overlay    *
+;*    to the lower bank goes through a JMP next to it (ld65 reports a range    *
+;*    error if one is missed)                                                  *
+;*  - nothing an overlay calls (in the lower bank, or through the MOS) ever    *
+;*    loads an overlay, so an overlay is never replaced while it's running     *
+;*                                                                             *
+;* Without the upper bank, the filing system calls in the lower bank still     *
+;* work (LOAD, SAVE, OPENIN/OPENOUT, BGET/BPUT, OSARGS), *commands give the    *
+;* error "No ADFS overlays", and *HELP and OSWORD calls are passed on.         *
+;*******************************************************************************
+
+		.include "config.inc"
+		.include "os.inc"
+		.include "workspace.inc"
+		.include "hardware.inc"
+		.include "ovl.inc"
+
+.ifndef SWRAM_SPLIT
+		.error "OVL.asm is only for SWRAM_SPLIT builds"
+.endif
+
+		.export OVL_Reset
+		.export OvlLoad
+		.export OvlEnter
+		.export ErrTextUpper
+
+		.import __OVLAREA_START__
+OVL_AREA	= __OVLAREA_START__
+OSRDRM		= $FFB9				; read byte from ROM Y at (&F6)
+OVL_VERSION	= VERBASE + .def(SCSI_IDS) * 8	; as VERSION in adfs.asm
+
+.macro OVLINFO seg
+		.import .ident(.concat("__", seg, "_LOAD__"))
+		.import .ident(.concat("__", seg, "_SIZE__"))
+.endmacro
+		OVLINFO "OVL_DISP"
+		OVLINFO "OVL_GBPB"
+		OVLINFO "OVL_GBPB58"
+		OVLINFO "OVL_CAT"
+		OVLINFO "OVL_RUN"
+		OVLINFO "OVL_COMPACT"
+		OVLINFO "OVL_COPY"
+		OVLINFO "OVL_RENAME"
+		OVLINFO "OVL_MISC1"
+		OVLINFO "OVL_MISC2"
+
+;===============================================================================
+; First byte of each overlay: its number
+;===============================================================================
+.macro OVLID seg, num
+		.segment seg
+		.byte	num
+.endmacro
+		OVLID	"OVL_DISP", OVL_DISP
+; *HELP's syntax strings must be in one page; the overlay area starts on a
+; page boundary, so put them first.
+		.export L9FB1, L9FBD, L9FC7, L9FD3, L9FDD, L9FE7, L9FF4, L9FFB
+L9FB1:		.byte	"<List Spec>"
+		.byte	$00
+L9FBD:		.byte	"<Ob Spec>"
+		.byte	$00
+L9FC7:		.byte	"<*Ob Spec*>"
+		.byte	$00
+L9FD3:		.byte	"(<Drive>)"
+		.byte	$00
+L9FDD:		.byte	"<SP> <LP>"
+		.byte	$00
+L9FE7:		.byte	"(L)(W)(R)(E)"
+		.byte	$00
+L9FF4:		.byte	"<Title>"
+L9FFB:		.byte	$00
+		OVLID	"OVL_GBPB", OVL_GBPB
+		OVLID	"OVL_GBPB58", OVL_GBPB58
+		OVLID	"OVL_CAT", OVL_CAT
+; *CAT's boot option names must be in one page; the overlay area starts on a
+; page boundary, so put them first.
+		.export L942A, L942E, L9432, L9436
+L942A:		.byte	"Off "
+L942E:		.byte	"Load"
+L9432:		.byte	"Run "
+L9436:		.byte	"Exec"
+		OVLID	"OVL_RUN", OVL_RUN
+		OVLID	"OVL_COMPACT", OVL_COMPACT
+		OVLID	"OVL_COPY", OVL_COPY
+		OVLID	"OVL_RENAME", OVL_RENAME
+		OVLID	"OVL_MISC1", OVL_MISC1
+		OVLID	"OVL_MISC2", OVL_MISC2
+
+;===============================================================================
+; Upper bank header
+;===============================================================================
+		.segment "upper_header"
+		.byte	0,0,0				; no language entry
+		jmp	UpperService			; service entry
+		.byte	$82				; service ROM, 6502 code
+		.byte	<(UpperCopyright-1-$8000)	; offset of the 0 before "(C)"
+		.byte	<OVL_VERSION
+UpperTitle:	.byte	"ADFS overlays",0		; OVL_Reset checks this title
+UpperTitleLen	= * - UpperTitle
+		.byte	(OVL_VERSION >> 8)+'0', '.', ((OVL_VERSION & $F0) >> 4)+'0', (OVL_VERSION & $0F)+'0'
+		.byte	"ib",0
+UpperCopyright:	.byte	"(C)1983 Acorn",0
+UpperService:	rts					; the lower bank does everything
+
+;===============================================================================
+; Lower bank code
+;===============================================================================
+		.segment "ovl_core"
+
+;-------------------------------------------------------------------------------
+; OvlEnter - the way into an overlay from the lower bank.  A stub
+;	jsr OvlEnter / .byte overlay / .word routine-1
+; loads the overlay if it isn't in, then jumps to the routine with A, X, Y and
+; the flags as they were at the stub.
+;-------------------------------------------------------------------------------
+OvlEnter:	php
+		pha
+		txa
+		pha
+		tya
+		pha					; Y X A P retlo rethi
+		tsx
+		lda	$0105,X				; return address = stub+2
+		sta	@rd+1
+		lda	$0106,X
+		sta	@rd+2
+		ldy	#$03
+		jsr	@rd
+		sta	$0106,X				; routine-1, high
+		dey
+		jsr	@rd
+		sta	$0105,X				; routine-1, low
+		dey
+		jsr	@rd				; overlay number
+		jsr	OvlLoad
+		pla
+		tay
+		pla
+		tax
+		pla
+		plp
+		rts					; into the routine
+@rd:		lda	$FFFF,Y
+		rts
+
+;-------------------------------------------------------------------------------
+; OvlLoad - make sure overlay A is in the overlay area.  Preserves X and Y.
+; The *command dispatcher (itself an overlay) pushes routine-1 and jumps here,
+; so the RTS goes to the command.
+;-------------------------------------------------------------------------------
+OvlLoad:	cmp	OVL_AREA
+		beq	ol_rts				; already in
+		stx	ol_x+1
+		sty	ol_y+1
+		tax
+		beq	ol_done				; 0: in the lower bank
+		lda	OVL_AREA
+		cmp	#$FF
+		beq	OvlMissing
+		lda	#$00
+		sta	OVL_AREA			; nothing valid while copying
+		lda	$F6
+		pha
+		lda	$F7
+		pha
+		txa
+		pha					; overlay number
+		lda	OvlLoadLo-1,X			; copy from its second byte...
+		sta	$F6
+		lda	OvlLoadHi-1,X
+		sta	$F7
+		lda	OvlLenLo-1,X			; ...the rest of it
+		sta	ol_cnt
+		lda	OvlLenHi-1,X
+		sta	ol_cnt+1
+		lda	#<(OVL_AREA+1)
+		sta	ol_st+1
+		lda	#>(OVL_AREA+1)
+		sta	ol_st+2
+ol_lp:		ldy	#$00				; upper bank, set by OVL_Reset
+		jsr	OSRDRM				; (corrupts X and Y)
+ol_st:		sta	$FFFF
+		inc	ol_st+1
+		bne	ol_s1
+		inc	ol_st+2
+ol_s1:		inc	$F6
+		bne	ol_s2
+		inc	$F7
+ol_s2:		lda	ol_cnt
+		bne	ol_s3
+		dec	ol_cnt+1
+ol_s3:		dec	ol_cnt
+		lda	ol_cnt
+		ora	ol_cnt+1
+		bne	ol_lp
+		pla
+		sta	OVL_AREA			; now it's in
+		pla
+		sta	$F7
+		pla
+		sta	$F6
+ol_done:
+ol_x:		ldx	#$00
+ol_y:		ldy	#$00
+ol_rts:		rts
+ol_cnt:		.word	0
+OvlUpperBank	= ol_lp + 1
+
+OvlMissing:	jsr	GenerateErrorNoSuff
+		.byte	$FE
+		.byte	"No ADFS overlays"
+		.byte	0
+
+; Where each overlay is in the upper bank: its second byte, and its length-1.
+OvlLoadLo:	.byte	<(__OVL_DISP_LOAD__+1), <(__OVL_GBPB_LOAD__+1), <(__OVL_GBPB58_LOAD__+1), <(__OVL_CAT_LOAD__+1), <(__OVL_RUN_LOAD__+1)
+		.byte	<(__OVL_COMPACT_LOAD__+1), <(__OVL_COPY_LOAD__+1), <(__OVL_RENAME_LOAD__+1), <(__OVL_MISC1_LOAD__+1), <(__OVL_MISC2_LOAD__+1)
+OvlLoadHi:	.byte	>(__OVL_DISP_LOAD__+1), >(__OVL_GBPB_LOAD__+1), >(__OVL_GBPB58_LOAD__+1), >(__OVL_CAT_LOAD__+1), >(__OVL_RUN_LOAD__+1)
+		.byte	>(__OVL_COMPACT_LOAD__+1), >(__OVL_COPY_LOAD__+1), >(__OVL_RENAME_LOAD__+1), >(__OVL_MISC1_LOAD__+1), >(__OVL_MISC2_LOAD__+1)
+OvlLenLo:	.byte	<(__OVL_DISP_SIZE__-1), <(__OVL_GBPB_SIZE__-1), <(__OVL_GBPB58_SIZE__-1), <(__OVL_CAT_SIZE__-1), <(__OVL_RUN_SIZE__-1)
+		.byte	<(__OVL_COMPACT_SIZE__-1), <(__OVL_COPY_SIZE__-1), <(__OVL_RENAME_SIZE__-1), <(__OVL_MISC1_SIZE__-1), <(__OVL_MISC2_SIZE__-1)
+OvlLenHi:	.byte	>(__OVL_DISP_SIZE__-1), >(__OVL_GBPB_SIZE__-1), >(__OVL_GBPB58_SIZE__-1), >(__OVL_CAT_SIZE__-1), >(__OVL_RUN_SIZE__-1)
+		.byte	>(__OVL_COMPACT_SIZE__-1), >(__OVL_COPY_SIZE__-1), >(__OVL_RENAME_SIZE__-1), >(__OVL_MISC1_SIZE__-1), >(__OVL_MISC2_SIZE__-1)
+
+;-------------------------------------------------------------------------------
+; OVL_Reset - called at the end of service 2 on every reset.  Looks for the
+; overlay bank at this bank + 1 and empties the overlay area (so a new upper
+; image is always picked up).  Preserves X and Y.
+;-------------------------------------------------------------------------------
+OVL_Reset:	txa
+		pha
+		tya
+		pha
+		lda	$F6
+		pha
+		lda	$F7
+		pha
+		lda	ZP_MOS_CURROM
+		and	#$0F
+		tay
+		iny					; the bank above
+		sty	OvlUpperBank
+		lda	#$FF				; assume it isn't there
+		cpy	#$10
+		bcs	@set
+		lda	#>UpperTitle
+		sta	$F7
+		ldx	#UpperTitleLen-1
+@lp:		txa
+		clc
+		adc	#<UpperTitle
+		sta	$F6
+		txa
+		pha
+		ldy	OvlUpperBank
+		jsr	OSRDRM
+		sta	@ch+1
+		pla
+		tax
+		lda	UpperTitleCopy,X
+@ch:		cmp	#$00
+		bne	@no
+		dex
+		bpl	@lp
+		lda	#OVL_NONE			; found: area empty
+		.byte	$2C				; (skip the next 2 bytes)
+@no:		lda	#$FF
+@set:		sta	OVL_AREA
+		pla
+		sta	$F7
+		pla
+		sta	$F6
+		pla
+		tay
+		pla
+		tax
+		rts
+
+UpperTitleCopy:	.byte	"ADFS overlays"
+		.export LA2EA
+LA2EA:		.byte	0				; (also *MOUNT's null string, which was in *COMPACT)
+
+;-------------------------------------------------------------------------------
+; ErrTextUpper - most error messages are kept in the upper bank (ERRUP in
+; ovl.inc): the error number is followed by an empty message and the address
+; of the text.  GenerateError (($B2) = return address) calls this with the
+; number at &101 and the 0 at &102; it copies the text to &102 on, and returns
+; Y = offset of its terminating 0 from &100.  Corrupts A, &F6, &F7.  If the
+; upper bank is missing the message is left empty.
+;-------------------------------------------------------------------------------
+ErrTextUpper:	txa					; X says whether to add a suffix
+		pha
+		ldy	#$03
+		lda	($B2),Y
+		sta	$F6
+		iny
+		lda	($B2),Y
+		sta	$F7
+		ldx	#$02
+		lda	OVL_AREA
+		cmp	#$FF
+		beq	et_done
+et_lp:		txa
+		pha
+		ldy	OvlUpperBank
+		jsr	OSRDRM				; (corrupts X and Y)
+		tay
+		pla
+		tax
+		tya
+		sta	$0100,X
+		beq	et_done
+		inx
+		inc	$F6
+		bne	et_lp
+		inc	$F7
+		bne	et_lp
+et_done:	txa
+		tay
+		pla
+		tax
+		rts
+
+;-------------------------------------------------------------------------------
+; Stubs: the lower bank's ways into the overlays
+;-------------------------------------------------------------------------------
+.macro OVLSTUB name, target, num
+		.export name
+name:		jsr	OvlEnter
+		.byte	num
+		.word	target-1
+.endmacro
+		OVLSTUB	starOPT_S, LA001, OVL_MISC2		; FSC 0
+		OVLSTUB	starCMD_S, starCMD, OVL_DISP		; FSC 3
+		OVLSTUB	Serv9_S, Serv9, OVL_DISP		; *HELP
+		OVLSTUB	starRUN_S, starRUN, OVL_RUN		; FSC 2, 4
+		OVLSTUB	starCAT_S, L93D5, OVL_CAT		; FSC 5
+		OVLSTUB	GBPB14_S, LB5F0, OVL_GBPB		; OSGBPB 1-4
+		OVLSTUB	GBPB58_S, LB8DA, OVL_GBPB58		; OSGBPB 5-8
+		OVLSTUB	Serv8_S, Serv8, OVL_MISC2		; OSWORD &70-&73
+
+;-------------------------------------------------------------------------------
+; Service 8 (unrecognised OSWORD): only &70-&73 are ADFS's, so only load the
+; overlay for those.
+;-------------------------------------------------------------------------------
+;  (OVL_AREA is &FF if the upper bank is missing: then pass the call on, as
+;  an error would stop the other ROMs seeing it.)
+		.export Serv8_C
+Serv8_C:	pha
+		lda	$EF				; OSWORD number
+		cmp	#$70
+		bcc	@no
+		cmp	#$74
+		bcs	@no
+		pla
+		bit	OVL_AREA
+		bmi	svc_rts
+		jmp	Serv8_S
+@no:		pla					; not ours: A=8, X and Y as they were
+svc_rts:	rts
+
+;-------------------------------------------------------------------------------
+; Service 9 (*HELP)
+;-------------------------------------------------------------------------------
+		.export Serv9_C
+Serv9_C:	bit	OVL_AREA
+		bmi	svc_rts
+		jmp	Serv9_S
+
+;-------------------------------------------------------------------------------
+; The SCSI interrupt handler's way out (the same as L9DB4, which is now in the
+; OSWORD overlay): restore Y, claim the call.
+;-------------------------------------------------------------------------------
+		.export Svc5_Claim
+Svc5_Claim:	ldx	ZP_MOS_CURROM
+		pla
+		tay
+		lda	#$00
+		rts

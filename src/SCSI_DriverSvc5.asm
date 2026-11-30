@@ -48,7 +48,11 @@ LAB9B:
 .endif
 		ora	SCSI_DATA			; Get SCSI result
 		sta	WKSP_ADFS_331			; Save for error handler later
+.ifdef SWRAM_SPLIT
+		jmp	Svc5_Claim			; Restore Y,X, claim call (OVL.asm)
+.else
 		jmp	L9DB4				; Restore Y,X, claim call
+.endif
 
 .ifndef HD_SCSI_VFS
 ; Check for data loss

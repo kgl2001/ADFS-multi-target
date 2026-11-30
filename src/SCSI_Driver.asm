@@ -5,6 +5,9 @@
 
 		.export HD_Command
 		.export CommandDone
+.ifdef SCSI_IDS
+		.export SCSI_ReturnA
+.endif
 
 		.segment "hd_driver_1"
 
@@ -52,6 +55,9 @@ HD_Command:
 @sk1:
 .endif
 		sta	WKSP_ADFS_333_LASTACCDRV
+.ifdef SCSI_IDS
+		and	#$1F				; LUN 0 (the drive is the SCSI ID)
+.endif
 		jmp	L814C				; Send rest of command block
 ;;
 L814A:		lda	($B0),Y				; Get a command block byte
@@ -158,6 +164,7 @@ L81CA:		tax					; Save result in X
 		jmp	SCSI_RequestSense		; Get status from SCSI and return it
 ;;
 L81D2:		lda	#$00				; A=0 - OK
+SCSI_ReturnA:
 L81D4:		ldx	$B0				; Restore XY pointer
 		ldy	$B1
 .ifdef HD_SCSI_VFS
@@ -280,6 +287,17 @@ L824B:
 ;; Read result from SCSI and return it as a result
 ;; -----------------------------------------------
 SCSI_RequestSense:
+.ifdef SCSI_IDS
+		lda	WKSP_ADFS_333_LASTACCDRV	; Select the drive's SCSI ID
+		jsr	SCSI_StartCommand		; Set SCSI to command mode, returns Y=0
+		lda	#$03
+		tax
+		ldy	#$04
+		jsr	SCSI_send_byteA			; Send &03 to SCSI, returns A=0
+L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+		dey
+		bpl	L826F				; Send 5 zeros: sends &03 &00 &00 &00 &00 &00 (LUN 0)
+.else
 		jsr	SCSI_StartCommand		; Set SCSI to command mode, returns Y=0
 		lda	#$03
 		tax
@@ -291,6 +309,7 @@ SCSI_RequestSense:
 L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		dey
 		bpl	L826F				; Send 4 zeros: sends &03 dd &00 &00 &00 &00
+.endif
 L8275:		jsr	SCSI_WaitforReq			; Wait for SCSI
 		lda	SCSI_DATA			; Get byte from SCSI
 		sta	WKSP_ADFS_2D0_ERR_SECTOR,X	; Store in error block

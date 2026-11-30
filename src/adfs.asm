@@ -3,6 +3,7 @@
 		.include "os.inc"
 		.include "workspace.inc"
 		.include "hardware.inc"
+		.include "ovl.inc"
 
 		.export GenerateError
 		.export GenerateErrorSuffX
@@ -35,7 +36,15 @@
 		.export SCSI_GetStatus
 		.export SCSI_send_byteA
 		.export SCSI_SendCMDByte
+	.ifdef SWRAM_SPLIT
+		.export LA001, starCMD, Serv9, starRUN, L93D5, LB5F0, LB8DA, Serv8, LA091_O
+	.endif
+	.ifdef SCSI_IDS
+		.export SCSI_SelectA
+		.import SCSI_ReturnA
+	.else
 		.export SCSI_StartCommand2
+	.endif
 		.export SCSI_StartCommand
 		.export WaitEnsuring
 	.endif
@@ -106,6 +115,9 @@
 ; PRESERVE_CONTEXT	Ctrl-Break doesn't lose context
 ; LARGE_DISK		Future development
 ; TRIM_REDUNDANT	Remove redundant code
+; TRIM_PADDING		Also remove padding, an unreachable floppy routine and
+;			the "and Hugo." text (room for SCSI_IDS)
+; SCSI_IDS		Hard drive n is SCSI ID n, LUN 0 (not LUN n of ID 0)
 
 .ifdef HD_SCSI_VFS
 ADFS_FS_NO=10
@@ -160,7 +172,7 @@ FSNAMELEN=4
 .ifdef ELK_MINCE_COMPACT
 VERSION=$130
 .else
-VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) * 2 + (.def(HD_MMC_JGH) | .def(HD_MMC_HOG)) * 6  + .def(HD_SCSI2) * 4
+VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) * 2 + (.def(HD_MMC_JGH) | .def(HD_MMC_HOG)) * 6  + .def(HD_SCSI2) * 4 + .def(SCSI_IDS) * 8
 ; Version number x.yz
 ;		  1.0z = Electron
 ;		  1.3z = BBC B/B+
@@ -171,7 +183,7 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;		 |01----IDE drivers
 ;		 |10----reserved
 ;		 |11----User port MMC drivers
-;		 +------reserved
+;		 +------SCSI drives at SCSI IDs 0-7, not LUNs (SCSI_IDS)
 .endif
 ;;;;; NOTE: currently the ELK_MINCE_COMPACT forces version 1.30
 
@@ -209,7 +221,7 @@ L8000:		.byte	$00,$00,$00			; No language entry
 .ifdef ELK_MINCE_COMPACT
 		.byte	'E'
 .endif
-.ifdef VFS_MODELB
+.if .def(VFS_MODELB) || .def(SWRAM_SPLIT)
 		.byte	"ib"				; Model B + IntegraB build
 .endif
 L8017:		.byte	$00				; Copyright string
@@ -517,7 +529,58 @@ starMOUNTck:
 		.byte	$F9
 .endif
 
-.ifdef HD_SCSI
+.ifdef SCSI_IDS
+; Set SCSI to command mode - one device per SCSI ID
+; -------------------------------------------------
+; Hard drive n (0-7) is the device at SCSI ID n, LUN 0, rather than LUN n of
+; the controller at ID 0.  A = drive byte (drive number in b5-b7).
+;
+; SCSI_StartCommand returns Y=0.  If nothing answers the selection it drops
+; its own return address and returns from its caller with A=&25 ('Bad
+; drive', reported as 'Not found'), which is what the ACB-4000 returns for a
+; LUN with no drive.  Its callers (HD_Command, the partial sector read and
+; Request Sense) haven't claimed the Tube or sent anything at that point.
+SCSI_StartCommand:
+		jsr	SCSI_SelectA
+		bcs	SCSI_SelectRts			; Selected
+		pla					; No device at that ID
+		pla
+		lda	#$25
+		jmp	SCSI_ReturnA
+
+; SCSI_SelectA - select SCSI ID (b5-b7 of A).  Returns Y=0, X preserved,
+; C=1 if the device answered, C=0 if it didn't within about 120ms.
+SCSI_SelectA:
+		and	#$E0				; Drive number in b5-b7
+		asl	A
+		rol	A
+		rol	A
+		rol	A				; ...now in b0-b2
+		tay
+@free:		jsr	SCSI_GetStatus			; Wait until the bus is free
+		and	#$02
+		bne	@free				; leaves A=0
+		sec
+@mask:		rol	A				; A = 1 << ID
+		dey
+		bpl	@mask				; leaves Y=&FF
+		sta	SCSI_DATA			; Target ID on the data bus
+		sta	SCSI_SELECT			; Assert SEL
+@wait:		lda	#$C0				; About 255 x 0.48ms
+@dly:		sbc	#$01				; (C=1 after the first pass)
+		bne	@dly
+		jsr	SCSI_GetStatus			; BUSY from the target?
+		and	#$02
+		bne	@ok				; Yes, C=1
+		dey
+		bne	@wait
+		sty	SCSI_DATA			; Timed out: take the ID off the bus
+		clc
+@ok:		ldy	#$00
+SCSI_SelectRts:	rts
+.endif
+
+.if .def(HD_SCSI) && (!.def(SCSI_IDS))
 ; Set SCSI to command mode
 ; ------------------------
 SCSI_StartCommand:					; SCSIStartCommand_QRYREMOVE
@@ -647,6 +710,10 @@ L80C8:		bit	ZP_MOS_ESCFLAG			; Escape pressed?
 		bne	L80C8				; Loop 25 times with Y
 ;;
 L80D7:
+.ifdef SCSI_IDS
+		cmp	#$25				; No device at that SCSI ID?
+		beq	CommandExecSkStartExec		; Just one more try
+.endif
 		cmp	#$40				; Result=Write protected?
 		beq	CommandExecSkStartExec		; Abort immediately
 		dec	ZP_ADFS_RETRY_CTDN		; Dec number of retries
@@ -783,9 +850,13 @@ L82DC:
 		bne	L82F4				; No, try other errors
 .endif
 		jsr	ReloadFSMandDIR_ThenBRK			; Generate an error "Drive not ready"
+.ifdef SWRAM_SPLIT
+		ERRUP	$CD, "Drive not ready"
+.else
 		.byte	$CD				; ERR=205
 		.byte	"Drive not ready"
 		.byte	$00
+.endif
 ;;
 L82F4:		cmp	#$40				; Floppy drive error &10 (WRPROT)?
 		beq	L830B				; Jump to report "Disk protected"
@@ -802,9 +873,13 @@ L82F4:		cmp	#$40				; Floppy drive error &10 (WRPROT)?
 .endif
 		tax
 		jsr	GenerateErrorSuffX				; Generate error with number in X
+.ifdef SWRAM_SPLIT
+		ERRUP	$C7, "Disc error"
+.else
 		.byte	$C7				; ERR=199
 		.byte	"Disc error"
 		.byte	$00
+.endif
 ;;
 L830B:		jsr	L834E				; Do something, then generate an error
 		.byte	$C9				; ERR=201
@@ -1046,6 +1121,12 @@ L8380:		iny
 		lda	($B2),Y				; Copy error to error block at &100
 		sta	$0100,Y
 		bne	L8380
+.ifdef SWRAM_SPLIT
+		cpy	#$02				; No text: it's in the upper bank
+		bne	@inline
+		jsr	ErrTextUpper			; (OVL.asm)
+@inline:
+.endif
 		txa
 		beq	GenerateErrorSkNoSuff		; No suffix needed
 		lda	#$20
@@ -1491,9 +1572,13 @@ L85EB:		lda	WKSP_ADFS_100_FSM_S1 + $FE	; Pointer to end of FSM
 		cmp	#$F6
 		bcc	L85FF
 		jsr	L834E
+.ifdef SWRAM_SPLIT
+		ERRUP	$99, "Map full"
+.else
 		.byte	$99				; ERR=153
 		.byte	"Map full"
 		.byte	$00
+.endif
 ;;
 L85FF:		ldx	WKSP_ADFS_100_FSM_S1 + $FE
 L8602:		cpx	$B2
@@ -1576,9 +1661,13 @@ L868D:
 		rts
 .else; !.def HD_SCSI_VFS
 L867F:		jsr	L834E				; Generate error
+.ifdef SWRAM_SPLIT
+		ERRUP	$C6, "Disc full"
+.else
 		.byte	$C6				; ERR=198
 		.byte	"Disc full"
 		.byte	$00
+.endif
 ;;
 L868D:		jsr	L834E				; Generate error
 		.byte	$98				; ERR=152
@@ -1704,9 +1793,13 @@ L8758:		jsr	L8743
 		bpl	L8758
 ;;
 L8760:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$CC, "Bad name"
+.else
 		.byte	$CC				; ERR=204
 		.byte	"Bad name"
 		.byte	$00
+.endif
 ;;
 L876D:		ldy	#$09
 L876F:		lda	($B6),Y
@@ -2083,9 +2176,13 @@ L897B:		ldy	#$09
 		sta	($B6),Y				; Remove the bit
 		jsr	L8F91				; Write directory to disk
 L8988:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$B0, "Bad rename"
+.else
 		.byte	$B0				; ERR=176
 		.byte	"Bad rename"
 		.byte	$00
+.endif
 .endif
 L8997:		lda	WKSP_ADFS_2A2
 		sec
@@ -2420,6 +2517,12 @@ L8B71:		lda	WKSP_ADFS_21E_DSKOPSAV_SECCNT	; Get byte count (in Sector Count)
 .if .def(HD_SCSI)
 		ldy	#$00
 L8B81:		lda	WKSP_ADFS_21A_DSKOPSAV_CMD,Y
+  .ifdef SCSI_IDS
+		cpy	#$01				; Drive+sector byte?
+		bne	@notdrv
+		and	#$1F				; LUN 0 (the drive is the SCSI ID)
+@notdrv:
+  .endif
 		jsr	SCSI_send_byteA			; Send control block to SCSI
 		iny
 		cpy	#$06
@@ -2552,9 +2655,13 @@ L8BDB:		jmp	L8760				; Jump to give 'Bad name'
 L8BDE:		cmp	#'@'				; Is it '@' - current directory
 		beq	L8BDB				; Jump to give 'Bad name'
 L8BE2:		jsr	ReloadFSMandDIR_ThenBRK				; Otherwise, give 'Not found'
+.ifdef SWRAM_SPLIT
+		ERRUP	$D6, "Not found"
+.else
 		.byte	$D6				; ERR=210
 		.byte	"Not found"
 		.byte	$00
+.endif
 ;;
 ;; Search for object, give error if 'E' set
 ;; ========================================
@@ -2564,9 +2671,13 @@ L8BF0:		jsr	L8FE8				; Search for object
 		lda	($B6),Y				; Check 'E' bit
 		bpl	L8BD0				; Not 'E', return EQ for found
 L8BFB:		jsr	ReloadFSMandDIR_ThenBRK				; Error 'Access violation'
+.ifdef SWRAM_SPLIT
+		ERRUP	$BD, "Access violation"
+.else
 		.byte	$BD				; ERR=189
 		.byte	"Access violation"
 		.byte	$00
+.endif
 
 ;; OSFILE &FF - LOAD
 ;; =================
@@ -2791,9 +2902,13 @@ L8D1B:		ldy	#$02
 		lda	($B6),Y				; Check 'L' bit
 		bpl	L8D2C				; Not locked, jump to check if open
 		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$C3, "Locked"
+.else
 		.byte	$C3				; ERR=195
 		.byte	"Locked"
 		.byte	$00
+.endif
 
 
 ; Check if file open, can't change an open file
@@ -2828,9 +2943,13 @@ L8D2E:
 		cmp	WKSP_ADFS_3F2,X
 		bne	L8D74
 L8D5E:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$C2, "Can't - File open"
+.else
 		.byte	$C2				; ERR=194
 		.byte	"Can't - File open"
 		.byte	$00
+.endif
 L8D74:
 		dex
 		bpl	L8D2E				; Loop through all channels
@@ -2918,9 +3037,13 @@ L8DE1:		jsr	L8743
 L8DE6:		jmp	L8760
 ;;
 L8DE9:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$FD, "Wild cards"
+.else
 		.byte	$FD				; ERR=253
 		.byte	"Wild cards"
 		.byte	$00
+.endif
 .ifndef ELK_100_ADFS
 L8DF8:		.byte	$7F, "^@:$&"			; Directory characters
 .endif
@@ -2951,9 +3074,13 @@ L8E1A:		lda	($B6),Y
 L8E24:		lda	WKSP_ADFS_800_DIR_BUFFER + $B1
 		beq	L8E36
 		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$B3, "Dir full"
+.else
 		.byte	$B3				; ERR=179
 		.byte	"Dir full"
 		.byte	$00
+.endif
 ;;
 L8E36:
 		lda	$B4
@@ -3212,9 +3339,13 @@ L8FF3:
 		cpx	WKSP_ADFS_000_FSM_S0 + $FF	; Does sector 0 sum match?
 		beq	L8FF2				; Yes, exit
 L9003:		jsr	L834E				; Generate error
+.ifdef SWRAM_SPLIT
+		ERRUP	$A9, "Bad FS map"
+.else
 		.byte	$A9				; ERR=169
 		.byte	"Bad FS map"
 		.byte	$00
+.endif
 ;;
 ;; Check Free Space Map doesn't have overlapping entries
 ;; -----------------------------------------------------
@@ -3434,6 +3565,7 @@ L910A:		jsr	L8BF0
 ;; A leftover from BBC '*DELETE', Master enters via OSFILE
 ;;TODO: put back for SCSI2
 .if (( (!.def(TRIM_REDUNDANT)) || (TARGETOS < 3)) && (!.def(HD_SCSI2))) || .def(HD_MMC_HOG)
+		OVL	"OVL_MISC2"
 starREMOVE:
 		jsr	LA50D				; Skip spaces, etc
 		lda	$B4				; &C240/1 = filename pointer in &B4/5
@@ -3444,6 +3576,10 @@ starREMOVE:
 		sta	$B8
 		lda	#>WKSP_ADFS_240
 		sta	$B9				; Fall through into Delete
+.ifdef SWRAM_SPLIT
+		jmp	L9127				; (split: Delete is in the lower bank)
+.endif
+		OVLEND
 .endif
 
 ;; OSFILE &06 - Delete
@@ -3478,9 +3614,13 @@ L9159:		lda	WKSP_ADFS_230,Y
 		plp
 		beq	L9177
 		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$B4, "Dir not empty"
+.else
 		.byte	$B4				; ERR=180
 		.byte	"Dir not empty"
 		.byte	$00
+.endif
 ;;
 L9177:
 		ldy	#$12
@@ -3515,9 +3655,13 @@ L91AB:		lda	WKSP_ADFS_234,X			; Get object sector
 		dex
 		bpl	L91AB
 		jsr	ReloadFSMandDIR_ThenBRK				; Object is CSD, can't delete it
+.ifdef SWRAM_SPLIT
+		ERRUP	$96, "Can't delete CSD"
+.else
 		.byte	$96				; ERR=150
 		.byte	"Can't delete CSD"
 		.byte	$00
+.endif
 ;;
 L91CB:		lda	WKSP_ADFS_317_CURDRV			; Get current drive
 		cmp	WKSP_ADFS_31B			; Compare with LIB drive
@@ -3529,9 +3673,13 @@ L91D5:		lda	WKSP_ADFS_234,X			; Get object sector
 		dex
 		bpl	L91D5
 		jsr	ReloadFSMandDIR_ThenBRK				; Object is LIB, can't delete it
+.ifdef SWRAM_SPLIT
+		ERRUP	$97, "Can't delete Library"
+.else
 		.byte	$97				; ERR=151
 		.byte	"Can't delete Library"
 		.byte	$00
+.endif
 ;;
 L91F9:		lda	WKSP_ADFS_317_CURDRV			; Get current drive
 		cmp	WKSP_ADFS_31F			; Compare with Previous drive
@@ -3659,12 +3807,17 @@ L9271:		.word	L8C10-1				; &FF - LOAD
 		.word	0
 .endif
 ;;
+		OVL	"OVL_DISP"
 L9283:		tax
 		lda	#>L9FB1
 		sta	$B7
 		lda	L9E95,X
 		sta	$B6
 		ldx	#$0C
+.ifdef SWRAM_SPLIT
+		jmp	L928F
+.endif
+		OVLEND
 ;;
 L928F:		ldy	#$00
 L9291:		lda	($B6),Y
@@ -3803,6 +3956,7 @@ L932B:		jsr	HexDigit
 		jmp	OSWRCH
 .endif
 
+		OVL	"OVL_CAT"
 ; Print catalogue header
 ; ======================
 L9331:		jsr	LA714
@@ -3866,12 +4020,17 @@ L9331:		jsr	LA714
 		jsr	L928F
 		jsr	L92A8
 		.byte	$0D,$8D				; Print two newlines
+.ifdef SWRAM_SPLIT
+		jmp	L93CC
+.endif
+		OVLEND
 L93CC:		lda	#<WKSP_ADFS_405_DIR_START	; Point directory pointer to start of directory
 		sta	$B6
 		lda	#>WKSP_ADFS_405_DIR_START
 		sta	$B7
 		rts
 
+		OVL	"OVL_CAT"
 ;;
 ;; FSC 5 - *CAT
 ;; ============
@@ -3928,10 +4087,12 @@ L9420:
 L9423:		jmp	L89D8
 
 L9426:		.byte	<L942A, <L942E, <L9432, <L9436
+.ifndef SWRAM_SPLIT				; (split: at the start of the overlay, OVL.asm)
 L942A:		.byte	"Off "
 L942E:		.byte	"Load"
 L9432:		.byte	"Run "
 L9436:		.byte	"Exec"
+.endif
 
 .assert >(L942A) = >(L9436), error, "adfs.asm : Option strings run over page boundary"
 
@@ -3957,6 +4118,10 @@ L9446:		jsr	L9508				; Print info for this entry
 .else
 		bcs	L9440
 .endif
+.ifdef SWRAM_SPLIT
+		jmp	L9456				; (as before, if C were ever clear)
+.endif
+		OVLEND
 
 L9456:		ldy	#$00				; Point to first character, prepare Y=0 for later
 		lda	($B4),Y				; Get first character of filename
@@ -4056,6 +4221,7 @@ L94D3:		.byte	$A4
 		.byte	$00
 		.byte	$00
 		.byte	$00
+		OVL	"OVL_CAT"
 ;;
 ;; FSC 10 - *INFO
 ;; ==============
@@ -4068,6 +4234,7 @@ L94F6:		jsr	L9508				; Display full info on this entry
 		jsr	L8964
 		beq	L94F6				; Jump back to display more
 		jmp	L89D8
+		OVLEND
 
 ;; Display file info if *OPT1 set
 L9501:		lda	ZP_ADFS_FLAGS			; Get ADFS status byte
@@ -4170,6 +4337,7 @@ L9563:		lda	WKSP_ADFS_22C_CSD,Y
 
 .ifndef HD_SCSI_VFS
 
+		OVL	"OVL_MISC1"
 ;;
 starCDIR:		lda	#$FF
 		ldy	#$00
@@ -4193,10 +4361,19 @@ L9580:		lda	L9639,X				; Copy an OSFILE control block to workspace
 		ora	WKSP_ADFS_237 + 1
 		ora	WKSP_ADFS_237 + 2
 		beq	L95BE
+.ifdef SWRAM_SPLIT
+		jmp	L95AB				; (L95AB is used by others too)
+.endif
+		OVLEND
 L95AB:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$C4, "Already exists"
+.else
 		.byte	$C4				; ERR=196
 		.byte	"Already exists"
 		.byte	$00
+.endif
+		OVL	"OVL_MISC1"
 
 
 L95BE:		lda	($B4),Y				; Get filename character
@@ -4275,7 +4452,9 @@ L9639:		.byte	$00				; Load=&00000000
 		.word	$FFFF
 		.word	WKSP_ADFS_E00_END		; End=&FFFFCE00
 		.word	$FFFF
+		OVLEND
 ;;
+		OVL	"OVL_COMPACT"
 L9649:		lda	WKSP_ADFS_22F
 		cmp	WKSP_ADFS_317_CURDRV
 		beq	L9654
@@ -4314,11 +4493,19 @@ L9683:		lda	WKSP_ADFS_2A8,Y
 		bpl	L9683
 L968C:		lda	WKSP_ADFS_31F
 		cmp	WKSP_ADFS_317_CURDRV
+.ifdef SWRAM_SPLIT
+		bne	L96AC_J
+.else
 		bne	L96AC
+.endif
 		ldy	#$02
 L9696:		lda	WKSP_ADFS_2A2,Y
 		cmp	WKSP_ADFS_31C,Y
+.ifdef SWRAM_SPLIT
+		bne	L96AC_J
+.else
 		bne	L96AC
+.endif
 		dey
 		bpl	L9696
 		ldy	#$02
@@ -4326,6 +4513,10 @@ L96A3:		lda	WKSP_ADFS_2A8,Y
 		sta	WKSP_ADFS_31C,Y
 		dey
 		bpl	L96A3
+.ifdef SWRAM_SPLIT
+L96AC_J:	jmp	L96AC
+.endif
+		OVLEND
 L96AC:		lda	ZP_ADFS_FLAGS
 		and	#ADFS_FLAGS_WTF
 		bne	L96B8
@@ -4428,6 +4619,7 @@ L978A:		lda	#>WKSP_ADFS_400_DIR_BUFFER	; page of dir buffer
 		sta	WKSP_ADFS_21E_DSKOPSAV_SECCNT
 		jmp	L82AE
 
+		OVL	"OVL_COMPACT"
 L97AE:
 		lda	#$00
 		sta	WKSP_ADFS_2AB
@@ -4648,6 +4840,8 @@ L993D:		jmp	L89D8
 ;
 L9940:		.byte	"^"				; Path for *BACK
 L9941:		.byte	13
+		OVLEND
+		OVL	"OVL_MISC1"
 ;;
 ;; *ACCESS
 ;; =======
@@ -4769,6 +4963,10 @@ L99CE:
 		tay
 		bne	L99BD
   .endif
+.ifdef SWRAM_SPLIT
+		jmp	L99DA				; (as before, if Y were ever 0)
+.endif
+		OVLEND
 
 ;;
 L99DA:
@@ -4778,9 +4976,14 @@ L99DA:
 		jsr	OSNEWL
   .endif
 		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$92, "Aborted"
+.else
 		.byte	$92				; ERR=146
 		.byte	"Aborted"
 		.byte	$00
+.endif
+		OVL	"OVL_CAT"
 ;;
 starDESTROY:		lda	$B4				; Save filename pointer
 		pha
@@ -4808,7 +5011,11 @@ L9A0F:		jsr	$FFE0
   .endif
 L9A19:		and	#$DF				; Force to upper case
 		cmp	strr_YES,X			; Compare with 'YES'
+.ifdef SWRAM_SPLIT
+		bne	L99DA_J
+.else
 		bne	L99DA
+.endif
 		dex
 		bpl	L9A0F
   .if TARGETOS > 1
@@ -4855,6 +5062,10 @@ L9A36:
 L9A47:		pla
 		pla
 		jmp	L89D8
+.ifdef SWRAM_SPLIT
+L99DA_J:	jmp	L99DA				; (in the lower bank)
+.endif
+		OVLEND
 
 .endif ; ndef HD_SCSI_VFS
 
@@ -5073,6 +5284,13 @@ L9A9C:
 ;; actual routine addresses as the RTS opcode increments the address
 ;; popped from the stack
 ;;
+.ifdef SWRAM_SPLIT				; overlays: see OVL.asm
+SRV_8		= Serv8_C
+SRV_9		= Serv9_C
+.else
+SRV_8		= Serv8
+SRV_9		= Serv9
+.endif
 ;; Low service call routines address-1 low bytes
 ;; ---------------------------------------------
 L9AAC:		.byte	<(Serv0-1)			; Serv0 - L9AD5 - Null
@@ -5089,8 +5307,8 @@ L9AAC:		.byte	<(Serv0-1)			; Serv0 - L9AD5 - Null
 		.byte	<(Svc5_IRQ-1)			; Serv5 - Svc5_IRQ - Interrupt
 		.byte	<(Serv0-1)			; Serv6 - L9AD5 - Null
 		.byte	<(Serv0-1)			; Serv7 - L9AD5 - Null
-		.byte	<(Serv8-1)			; Serv8 - L9D5E - Osword
-		.byte	<(Serv9-1)			; Serv9 - L9E0D - Help
+		.byte	<(SRV_8-1)			; Serv8 - L9D5E - Osword
+		.byte	<(SRV_9-1)			; Serv9 - L9E0D - Help
 ;;
 ;; Low service call routines address-1 high bytes
 ;; ----------------------------------------------
@@ -5108,8 +5326,8 @@ L9AB6:		.byte	>(Serv0-1)
 		.byte	>(Svc5_IRQ-1)
 		.byte	>(Serv0-1)
 		.byte	>(Serv0-1)
-		.byte	>(Serv8-1)
-		.byte	>(Serv9-1)
+		.byte	>(SRV_8-1)
+		.byte	>(SRV_9-1)
 
 .if TARGETOS > 1 || .def(AUTOHAZEL)
 
@@ -5209,7 +5427,7 @@ _lbbc9AB9:
 ;; workspace somewhere in &40xx-&BFxx, then the ROM is disabled.
 ;;
 L9AD8:		cmp	#$12				; Select filing system?
-.if .def(ELK_100_ADFS) || .def(AUTOHAZEL) || .def(HD_SCSI_VFS)
+.if .def(ELK_100_ADFS) || .def(AUTOHAZEL) || .def(HD_SCSI_VFS) || .def(SWRAM_SPLIT)
 		bne	_elkL9AC4
 		jmp	L9B4C
 _elkL9AC4:
@@ -5266,14 +5484,33 @@ L9AED:		cmp	#$21				; Check against the lowest value
 ;; on this call.
 ;;
 Serv1:
+.ifdef SWRAM_SPLIT
+; All the workspace is in this bank, so it must be write-enabled RAM: if it
+; isn't, switch this ROM off rather than fail in strange ways later.
+		lda	WKSP_ADFS_E00_END-1		; (any workspace byte will do)
+		eor	#$FF
+		sta	WKSP_ADFS_E00_END-1
+		cmp	WKSP_ADFS_E00_END-1
+		php
+		eor	#$FF
+		sta	WKSP_ADFS_E00_END-1		; (put it back)
+		plp
+		bne	Serv1_off
+Serv1_lp:
+.endif
 .ifdef FLOPPY
 		jsr	floppy_check_present_bbc
 .endif
 		inx
+.ifdef SWRAM_SPLIT
+		bpl	Serv1_lp
+.else
 		bpl	Serv1
+.endif
 		bcc	_lbbc9AE6
 		jsr	HD_InitDetectBoot
 		beq	_lbbc9AE6
+Serv1_off:
 		lda	#$40
 		ldx	ZP_MOS_CURROM
 		sta	$0DF0,X
@@ -5282,9 +5519,11 @@ Serv1:
 _lbbc9AE6:
 		lda	#$01
 		ldx	$F4
+.ifndef SWRAM_SPLIT					; (split: workspace in sideways RAM)
 		cpy	#$1C
 		bcs	_lbbc9AF0
 		ldy	#$1C
+.endif
 _lbbc9AF0:
 		rts
 .endif
@@ -5329,6 +5568,11 @@ L9B0A:
 		pha
 .endif
 
+.elseif .def(SWRAM_SPLIT)
+		lda	#SWR_PRIV_DF0			; private page is in this bank (&BF00)
+		sta	$0DF0,X				; and nothing is claimed from main memory
+		tya
+		pha
 .else
 							;new BBC
 		tya
@@ -5355,7 +5599,7 @@ L9B0A:
 .endif ; TARGETOS
 
 
-.ifdef VFS_MODELB
+.if .def(VFS_MODELB) || .def(SWRAM_SPLIT)
 ; Model B: the workspace is in sideways RAM, which is all zeros straight after
 ; *SRLOAD - so on a soft BREAK also check it, and set it up if it isn't valid
 ; (a Master's Hazel is always set up by the power-on reset).
@@ -5458,7 +5702,11 @@ L9B47:
 		jsr	VFS_ResetB			; reset work (Master: service &27)
   .endif
 .else
+.ifndef SWRAM_SPLIT
 		iny					; Claim one page of low workspace
+.else
+		jsr	OVL_Reset			; Find the upper bank
+.endif
 L9B47:
 .endif
 		lda	#$02				; Restore A to &02
@@ -5537,7 +5785,7 @@ _lbbc9B57:
 .endif ; TARGETOS
 
 
-.if ((!.def(HD_SCSI_XDFS)) && (!.def(TRIM_REDUNDANT)) && (!.def(HD_SCSI_VFS))) || .def(HD_MMC_HOG)
+.if ((!.def(HD_SCSI_XDFS)) && (!.def(TRIM_REDUNDANT)) && (!.def(HD_SCSI_VFS))) || .def(HD_MMC_HOG) || .def(SWRAM_SPLIT)
 		cpx	#$79				; '->' pressed?
 		beq	L9B74				; Yes
 .endif
@@ -6368,6 +6616,7 @@ L9D57:		pla					; Drop fadfs/adfs flag
 		ldx	ZP_MOS_CURROM				; Restore ROM number
 		rts					; Exit
 ;;
+		OVL	"OVL_MISC2"
 ;;
 ;; Serv8 - OSWORD calls
 ;; ====================
@@ -6541,6 +6790,10 @@ L9DEC:		lda	WKSP_ADFS_215_DSKOPSAV_RET,Y
 .else
 		bmi	L9DB4
 .endif
+.ifdef SWRAM_SPLIT
+		jmp	L9DF6				; (as before, if N were ever clear)
+.endif
+		OVLEND
 ;;
 L9DF6:		jsr	L92A8
 
@@ -6575,9 +6828,13 @@ L9DF6:		jsr	L92A8
 		.byte	"."
 		.byte	((VERSION & $F0) >> 4)+'0'
 		.byte	(VERSION & $0F)+'0'
+.ifdef SWRAM_SPLIT
+		.byte	"ib"				; split sideways RAM build
+.endif
 		.byte	$8D
 .endif
 		rts
+		OVL	"OVL_DISP"
 Serv9:
 
 		tya
@@ -6683,6 +6940,9 @@ L9E74:		jsr	LA036
 		pla
 		tax
 .endif
+.ifdef SWRAM_SPLIT
+		inx					; (entries have an overlay number)
+.endif
 		inx
 		inx
 		inx
@@ -6702,6 +6962,7 @@ L9E95:		.byte	<L9FFB
 		.byte	<L9FDD
 		.byte	<L9FE7
 		.byte	<L9FF4
+		OVLEND
 
 ;;
 ;;
@@ -6734,39 +6995,51 @@ my_FSCV:		stx	$B4				; Store X and Y in &B4/5
 		ldy	$B5
 L9EBA:		rts					; Jump to routine
 ;;
+.ifdef SWRAM_SPLIT				; overlays: go through stubs (OVL.asm)
+FSC_OPT		= starOPT_S
+FSC_RUN		= starRUN_S
+FSC_CMD		= starCMD_S
+FSC_CAT		= starCAT_S
+.else
+FSC_OPT		= LA001
+FSC_RUN		= starRUN
+FSC_CMD		= starCMD
+FSC_CAT		= L93D5
+.endif
 ;; FSC Routine Low Bytes
 ;; ---------------------
-L9EBB:		.byte	<(LA001-1)			; *OPT
+L9EBB:		.byte	<(FSC_OPT-1)			; *OPT
 		.byte	<(LAD49-1)			; =EOF
-		.byte	<(starRUN-1)			; */
-		.byte	<(starCMD-1)			; *command
-		.byte	<(starRUN-1)			; *RUN
-		.byte	<(L93D5-1)			; *CAT
+		.byte	<(FSC_RUN-1)			; */
+		.byte	<(FSC_CMD-1)			; *command
+		.byte	<(FSC_RUN-1)			; *RUN
+		.byte	<(FSC_CAT-1)			; *CAT
 		.byte	<(FSC6_NEWFS-1)			; NewFS taking over
 		.byte	<(L9FFC-1)			; File Handle Request
 		.byte	<(LA0DC-1)			; OSCLI being processed
 .if TARGETOS > 1						; ; TODO BODGED FOR ADFS130
 		.byte	<(starEX-1)			; *EX
 		.byte	<(starINFO-1)			; *INFO
-		.byte	<(starRUN-1)			; *RUN from library
+		.byte	<(FSC_RUN-1)			; *RUN from library
 .endif
 ;;
 ;; FSC Routine High Bytes
 ;; ----------------------
-L9EC7:		.byte	>(LA001-1)
+L9EC7:		.byte	>(FSC_OPT-1)
 		.byte	>(LAD49-1)
-		.byte	>(starRUN-1)
-		.byte	>(starCMD-1)
-		.byte	>(starRUN-1)
-		.byte	>(L93D5-1)
+		.byte	>(FSC_RUN-1)
+		.byte	>(FSC_CMD-1)
+		.byte	>(FSC_RUN-1)
+		.byte	>(FSC_CAT-1)
 		.byte	>(FSC6_NEWFS-1)
 		.byte	>(L9FFC-1)
 		.byte	>(LA0DC-1)
 .if TARGETOS > 1						; ; TODO BODGED FOR ADFS130
 		.byte	>(starEX-1)
 		.byte	>(starINFO-1)
-		.byte	>(starRUN-1)
+		.byte	>(FSC_RUN-1)
 .endif
+		OVL	"OVL_DISP"
 ;;
 ;; FSC 3 - *command
 ;; ================
@@ -6781,8 +7054,14 @@ starCMD:
 		lda	#>WKSP_ADFS_2A2
 		sta	$B9
 		jsr	LA50D				; Skip spaces, etc
+.ifdef SWRAM_SPLIT
+		ldx	#$FC				; Point to table start minus 4
+L9EE3:		inx					; (entries have an overlay number)
+.else
 		ldx	#$FD				; Point to table start minus 3
-L9EE3:		inx
+L9EE3:
+.endif
+		inx
 		inx
 		ldy	#$FF				; Point to text line minus 1
 L9EE7:		inx
@@ -6828,7 +7107,12 @@ L9F24:		lda	tbl_commands+0,X		; Get command address
 		pha					; Stack it
 		lda	tbl_commands+1,X
 		pha
+.ifdef SWRAM_SPLIT
+		lda	tbl_commands+3,X		; Its overlay
+		jmp	OvlLoad				; Load it, and RTS to the command
+.else
 		rts					; Jump indirectly to routine
+.endif
 
 .ifndef HD_SCSI_VFS
 
@@ -6836,55 +7120,83 @@ L9F24:		lda	tbl_commands+0,X		; Get command address
 ;;     Command	    Addr-1Hi    Addr-1Lo   Help
 tbl_commands:
 	.byte	"ACCESS",   >(starACCESS-1)	, <(starACCESS-1)	, $16
+	CMDOVL	OVL_MISC1
 	.byte	"BACK",     >(starBACK-1)	, <(starBACK-1)		, $00
+	CMDOVL	OVL_RUN
 	.byte	"BYE",      >(starBYE-1)	, <(starBYE-1)		, $00
+	CMDOVL	OVL_MISC1
 	.byte	"CDIR",     >(starCDIR-1)	, <(starCDIR-1)		, $20
+	CMDOVL	OVL_MISC1
 .if TARGETOS <= 1
 	.byte	"CLOSE",    >(starCLOSE-1)	, <(starCLOSE-1)	, $00
+	CMDOVL	OVL_NONE
 .endif
 .ifdef ELK_MINCE_COMPACT
 	; patched *COMPACT has no arguments
 	.byte	"COMPACT",  >(starCOMPACT-1)	, <(starCOMPACT-1)	, $00
+	CMDOVL	OVL_COMPACT
 .else
 	.byte	"COMPACT",  >(starCOMPACT-1)	, <(starCOMPACT-1)	, $50
+	CMDOVL	OVL_COMPACT
 .endif
 	.byte	"COPY",     >(starCOPY-1)	, <(starCOPY-1)		, $13
+	CMDOVL	OVL_COPY
 ;; TODO: put back for SCSI2
 .if (TARGETOS <= 1) && (!(.def(HD_SCSI2)))
 	.byte	"DELETE",   >(starDELETE-1)	, <(starDELETE-1)	, $20
+	CMDOVL	OVL_MISC2
 .endif
 	.byte	"DESTROY",  >(starDESTROY-1)	, <(starDESTROY-1)	, $10
+	CMDOVL	OVL_CAT
 	.byte	"DIR",      >(starDIR-1)	, <(starDIR-1)		, $20
+	CMDOVL	OVL_NONE
 	.byte	"DISMOUNT", >(starDISMOUNT-1)	, <(starDISMOUNT-1)	, $40
+	CMDOVL	OVL_MISC1
 .if TARGETOS <= 1
 	.byte	"EX",       >(starEX-1)		, <(starEX-1)		, $30
+	CMDOVL	OVL_CAT
 .endif
 	.byte	"FREE",     >(starFREE-1)	, <(starFREE-1)		, $00
+	CMDOVL	OVL_MISC2
 .if TARGETOS <= 1
 	.byte	"INFO",     >(starINFO-1)	, <(starINFO-1)		, $10
+	CMDOVL	OVL_CAT
 .endif
 cmdLC:
 	.byte	"LCAT",     >(starLCAT-1)	, <(starLCAT-1)		, $00
+	CMDOVL	OVL_CAT
 cmdLE:
 	.byte	"LEX",      >(starLEX-1)	, <(starLEX-1)		, $00
+	CMDOVL	OVL_CAT
 	.byte	"LIB",      >(starLIB-1)	, <(starLIB-1)		, $30
+	CMDOVL	OVL_RUN
 	.byte	"MAP",      >(starMAP-1)	, <(starMAP-1)		, $00
+	CMDOVL	OVL_MISC2
 .if (.def(PRESERVE_CONTEXT) || .def(X_IDE_HOG)) && (!(.def(HD_SCSI)))
 	.byte	"MOUNT",    >(starMOUNTck-1)	, <(starMOUNTck-1)	, $40
+	CMDOVL	OVL_MISC1
 .else
 	.byte	"MOUNT",    >(starMOUNT-1)	, <(starMOUNT-1)	, $40
+	CMDOVL	OVL_MISC1
 .endif
 ;; TODO: put back for SCSI2
 .if (TARGETOS <= 1) && (!.def(HD_SCSI2))
 	.byte	"REMOVE",   >(starREMOVE-1)	, <(starREMOVE-1)	, $20
+	CMDOVL	OVL_MISC2
 .endif
 	.byte	"RENAME",   >(starRENAME-1)	, <(starRENAME-1)	, $22
+	CMDOVL	OVL_RENAME
 	.byte	"TITLE",    >(starTITLE-1)	, <(starTITLE-1)	, $70
+	CMDOVL	OVL_MISC1
 	.byte	"",	    >(starRUN-1)	, <(starRUN-1)
+.ifdef SWRAM_SPLIT
+	.byte	0, OVL_RUN				; (help byte, overlay)
+.endif
 .endif
 
 ; The next set of strings must not straddle a page boundary because
 ; code indexes into it with the MSB constant. See code at L9283
+.ifndef SWRAM_SPLIT				; (split: at the start of the overlay, OVL.asm)
 L9FB1:		.byte	"<List Spec>"
 		.byte	$00
 L9FBD:		.byte	"<Ob Spec>"
@@ -6899,11 +7211,13 @@ L9FE7:		.byte	"(L)(W)(R)(E)"
 		.byte	$00
 L9FF4:		.byte	"<Title>"
 L9FFB:		.byte	$00
+.endif
 .if (TARGETOS <= 1) && (.def(HD_SCSI2))
 	.assert >(L9FB1) = >(L9FFB), warning, "adfs.asm : Help string table runs over page boundary"
 .else
 	.assert >(L9FB1) = >(L9FFB), error, "adfs.asm : Help string table runs over page boundary"
 .endif
+		OVLEND
 
 
 .ifdef HD_SCSI_VFS
@@ -6931,6 +7245,7 @@ L9FFC:		ldx	#CHANNEL_RANGE_LO		; Lowest handle=&30
 ;
 ; FSC 0 - *OPT
 ; ============
+		OVL	"OVL_MISC2"
 LA001:		ldx	$B4
 		beq	LA00F
 		dex
@@ -6982,9 +7297,14 @@ LA016:
 .endif
 ;;
 LA02A:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$CB, "Bad opt"
+.else
 		.byte	$CB				; ERR=203
 		.byte	"Bad opt"
 		.byte	$00
+.endif
+		OVLEND
 
 ; Print a character with non-ADFS SPOOLing disabled
 ; -------------------------------------------------
@@ -7060,6 +7380,7 @@ LA053:		pla
 		rts
 .endif
 ;;
+		OVL	"OVL_MISC2"
 starFREE:		jsr	LA1EA
 		jsr	LA206
 		jsr	L92A8
@@ -7077,7 +7398,13 @@ LA079:		lda	WKSP_ADFS_000_FSM_S0 + $FB,Y
 		jsr	LA206
 		jsr	L92A8
 		.byte	"Used", $8D
+.ifdef SWRAM_SPLIT
+LA091_O:	rts					; (LA091 is also used by FSC 8)
+		OVLEND
 LA091:		rts
+.else
+LA091:		rts
+.endif
 
 ;;;; star map might be linked in here
 
@@ -7121,15 +7448,22 @@ starBYE:
 ;;
 ;; *DELETE
 ;; ====
+		OVL	"OVL_MISC2"
 starDELETE:
 		jsr	starREMOVE
+  .ifdef SWRAM_SPLIT
+		bne	LA091_O
+  .else
 		bne	LA091
+  .endif
 		jmp	L8BE2
+		OVLEND
   .endif
 ;;
 ;;
 ;; *BYE
 ;; ====
+		OVL	"OVL_MISC1"
 starBYE:
   .if .def(HD_MMC_JGH)	; think HOG should do this?
 		ldx	WKSP_ADFS_317_CURDRV			; Get current drive
@@ -7250,7 +7584,11 @@ LA16F:		dex
 		bpl	LA156
 		lda	WKSP_ADFS_317_CURDRV
 		cmp	WKSP_ADFS_26F
+.ifdef SWRAM_SPLIT
+		bne	LA1B9_J
+.else
 		bne	LA1B9
+.endif
 		lda	#$FF
 		sta	WKSP_ADFS_317_CURDRV
 		sta	WKSP_ADFS_316
@@ -7259,8 +7597,16 @@ LA16F:		dex
 .if .def(USE65C12) && (!.def(HD_SCSI_VFS))
 		bra	LA1B9
 .else
+.ifdef SWRAM_SPLIT
+		bmi	LA1B9_J
+.else
 		bmi	LA1B9
 .endif
+.endif
+.ifdef SWRAM_SPLIT
+LA1B9_J:	jmp	LA1B9				; (in the lower bank)
+.endif
+		OVLEND
 ;;
 LA189:		ldy	#$09
 LA18B:		lda	LA196-2,Y
@@ -7299,8 +7645,13 @@ VFS_L9860:  	inc     WKSP_ADFS_204                           ; 9860 EE 04 C2    
 ;;
 ;; *MOUNT
 ;; ======
+		OVL	"OVL_MISC1"
 starMOUNT:
 		jsr	LA135				; Scan drive number parameter
+.ifdef SWRAM_SPLIT
+		jmp	LA1A1
+.endif
+		OVLEND
 LA1A1:		lda	WKSP_ADFS_26F			; Get drive
 		sta	WKSP_ADFS_317_CURDRV		; Set current drive
 .ifdef HD_SCSI_VFS
@@ -7356,6 +7707,7 @@ SCSICMD_UNPARK:
 		.byte	$00				; &00=use sector count
 .endif
 ;;
+		OVL	"OVL_MISC2"
 LA1EA:		lda	#$00
 		ldx	#$03
 LA1EE:		sta	WKSP_ADFS_215_DSKOPSAV_RET,X
@@ -7436,11 +7788,13 @@ LA284:		dex
 		jsr	L92A8
 		.byte	" Bytes",$A0
 		rts
+		OVLEND
 
 .ifdef HD_SCSI_VFS
 LA2EA:		brk
 .else
 
+		OVL	"OVL_MISC1"
 starTITLE:	jsr	LB546
 		jsr	L8FF3
 		jsr	LA50D
@@ -7457,7 +7811,9 @@ LA2AB:		sta	WKSP_ADFS_800_DIR_BUFFER + $D9,Y
 		cpy	#$13
 		bne	LA29D
 		jmp	L8F91
+		OVLEND
 ;;
+		OVL	"OVL_COMPACT"
 starCOMPACT:	jsr	LA50D
 		ldy	#$00				; Y=0 needed for later
 		lda	($B4),Y				; Check first character of filename
@@ -7483,7 +7839,11 @@ starCOMPACT:	jsr	LA50D
 brkBadCompact:	jsr	ReloadFSMandDIR_ThenBRK
 		.byte	$94				; ERR=148
 		.byte	"Bad compact"
+.ifdef SWRAM_SPLIT
+		.byte	$00				; (LA2EA is in OVL.asm)
+.else
 LA2EA:		.byte	$00				; Null string used in *MOUNT
+.endif
 ;;
 
 	.ifndef ELK_MINCE_COMPACT
@@ -7631,6 +7991,7 @@ LA389:		lda	WKSP_ADFS_215_DSKOPSAV_RET,X
 		asl	A
 		ora	WKSP_ADFS_216_DSKOPSAV_MEMADDR,X
 		rts
+		OVLEND
 ;;
 LA394:		jsr	LA4F5
 		lda	$B5
@@ -7650,7 +8011,12 @@ LA394:		jsr	LA4F5
 		sta	WKSP_ADFS_241
 		rts
 ;;
+		OVL	"OVL_RUN"
 LA3B5:		jsr	LA4B1
+.ifdef SWRAM_SPLIT
+		jmp	LA3CB
+.endif
+		OVLEND
 .if TARGETOS > 1
 		jsr	L89D8
 		lda	WKSP_ADFS_2D6			; Get FSC function
@@ -7663,9 +8029,14 @@ LA3B5:		jsr	LA4B1
 .endif
 ;;
 LA3CB:		jsr	ReloadFSMandDIR_ThenBRK				; Generate error
+.ifdef SWRAM_SPLIT
+		ERRUP	$FE, "Bad command"
+.else
 		.byte	$FE				; ERR=254
 		.byte	"Bad command"
 		.byte	$00
+.endif
+		OVL	"OVL_RUN"
 ;;
 ;; FSC 2,4,11 - */, *RUN, *RUN from library
 ;; ========================================
@@ -7780,6 +8151,10 @@ LA492:		lda	WKSP_ADFS_314,Y			; Copy CURRENT to LIB
 		sta	WKSP_ADFS_318,Y
 		dey
 		bpl	LA492
+.ifdef SWRAM_SPLIT
+		jmp	LA49B				; (LA49B is also used by LA49E)
+.endif
+		OVLEND
 LA49B:		jmp	L89D8				; Finish by loading $
 ;;
 LA49E:		ldy	#$03
@@ -7797,6 +8172,7 @@ LA4B3:		lda	WKSP_ADFS_230,Y
 		bpl	LA4B3
 		rts
 
+		OVL	"OVL_CAT"
 ; *LCAT
 ; =====
 starLCAT:		jsr	LA49E
@@ -7810,7 +8186,9 @@ starLEX:		jsr	LA49E
 		jsr	LA4B1
 		jsr	L943D				; EX the library
 		jmp	L89D8
+		OVLEND
 
+		OVL	"OVL_RUN"
 starBACK:		ldy	#$03
 LA4D7:		lda	WKSP_ADFS_31C,Y
 		sta	WKSP_ADFS_22C_CSD,Y
@@ -7825,6 +8203,7 @@ LA4EB:		lda	WKSP_ADFS_800_DIR_BUFFER + $CC,Y
 		dey
 		bpl	LA4EB
 		rts
+		OVLEND
 ;;
 LA4F5:		ldy	#$00
 LA4F7:		jsr	L8743
@@ -7868,18 +8247,26 @@ LA528:		tya
 		inc	$B5
 LA533:		rts
 ;;
+		OVL	"OVL_RENAME"
 LA534:
 		ldy	#$00				; Caller may need this
 		lda	($B4),Y				; Check first character of filename
 		and	#$7F
 		cmp	#$3A				; Can't rename to '*'
+.ifdef SWRAM_SPLIT
+		bne	LA533_J
+.else
 		bne	LA533				; Not '*', exit as ok
+.endif
 
 .ifdef HD_SCSI_VFS
 		rts
 .else
 
 LA53E:		jmp	L8988				; Jump to 'Bad rename'
+.ifdef SWRAM_SPLIT
+LA533_J:	jmp	LA533				; (in the lower bank)
+.endif
 ;;
 starRENAME:		lda	$B4
 		pha
@@ -8189,6 +8576,7 @@ LA6F1:		lda	WKSP_ADFS_270,Y
 		dey
 		bpl	LA6F1
 		jmp	L8F91
+		OVLEND
 
 .endif ; ndef HD_SCSI_VFS
 ;;
@@ -8199,9 +8587,13 @@ CheckDirLoaded:						; LA6FD
 		inx					; If &FF, no directory loaded
 		bne	LA72Erts			; Directory loaded, exit
 		jsr	GenerateErrorNoSuff		; Generate error
+.ifdef SWRAM_SPLIT
+		ERRUP	$A9, "No directory"
+.else
 		.byte	$A9				; ERR=169
 		.byte	"No directory"
 		.byte	$00
+.endif
 ;;
 LA714:		jsr	CheckDirLoaded			; Check if directory loaded
 		ldx	#$00				; Point to first character to check
@@ -8225,14 +8617,22 @@ LA71C:		cmp	WKSP_ADFS_400_DIR_BUFFER,X	; Check "Hugo" string at start of dir
 LA72Erts:	rts
 ;;
 LA72F:		jsr	L834E				; Generate error
+.ifdef SWRAM_SPLIT
+		ERRUP	$A8, "Broken directory"
+.else
 		.byte	$A8				; ERR=168
 		.byte	"Broken directory"
 		.byte	$00
+.endif
 ;;
 ;; Get pointer to workspace into &BA/B, return A=&00
 ;; =================================================
 GetWkspAddr_BA:						; LA744
-.ifdef VFS_MODELB
+.ifdef SWRAM_SPLIT
+		ldx	ZP_MOS_CURROM
+		lda	$0DF0,X
+		ora	#$80				; &3F -> &BF: the page in this bank
+.elseif .def(VFS_MODELB)
 		lda	ZP_MOS_CURROM
 		and	#$0F				; without MEMSEL
 		tax
@@ -8278,9 +8678,13 @@ CheckWkspChecksum:
 LA76E:		lda	#$0F
 		sta	WKSP_ADFS_2CE
 		jsr	GenerateErrorNoSuff				; Generate error
+.ifdef SWRAM_SPLIT
+		ERRUP	$AA, "Bad sum"
+.else
 		.byte	$AA				; ERR=170
 		.byte	"Bad sum"
 		.byte	$00
+.endif
 ;;
 LA77F:
 		php					; Save all registers
@@ -8391,6 +8795,7 @@ LA7E7:
 
 .ifndef HD_SCSI_VFS
 ;;
+		OVL	"OVL_COPY"
 LA7EC:
 		lda	WKSP_ADFS_291			; Copy &C291-4 to &B4-7
 		sta	$B4
@@ -8597,6 +9002,7 @@ LA91A:		lda	WKSP_ADFS_23A,Y
   .else
 		jmp	LA8BF
   .endif
+		OVLEND
 
 .endif ; !def HD_SCSI_VFS
 
@@ -8822,9 +9228,13 @@ LAA16:		ldx	ZP_ADFS_C3_SAVE_X
 
 ;;
 LAA48:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$B7, "Outside file"
+.else
 		.byte	$B7				; ERR=183
 		.byte	"Outside file"
 		.byte	$00
+.endif
 
 ; OSARGS 2,Y - Read EXT
 ; ---------------------
@@ -9149,9 +9559,13 @@ LACE8:		lda	WKSP_ADFS_204,X
 		jmp	LA76E
 ;;
 LACF8:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$DE, "Channel"
+.else
 		.byte	$DE				; ERR=222
 		.byte	"Channel"
 		.byte	$00
+.endif
 ;;
 Xminus4_16ifneg:
 		dex
@@ -9221,9 +9635,13 @@ brkEOFandReloadFSM:
 		and	#$C8
 		sta	WKSP_ADFS_3AC_CH_FLAGS,X	; WRONG? Clear 'pending EOF' flag
 		jsr	ReloadFSMandDIR_ThenBRK		; Generate an error
+.ifdef SWRAM_SPLIT
+		ERRUP	$DF, "EOF"
+.else
 		.byte	$DF				; ERR=223
 		.byte	"EOF"
 		.byte	$00
+.endif
 ;;
 ;; OSBGET
 ;; ======
@@ -9695,9 +10113,13 @@ my_OSBPUT:
 		tay
 		bmi	LB112				; Channel is writable
 brkNotOpenUpdate:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$C1, "Not open for update"
+.else
 		.byte	$C1				; ERR=193
 		.byte	"Not open for update"
 		.byte	$00
+.endif
 ;;
 LB112:		lda	WKSP_ADFS_3AC_CH_FLAGS,X
 		and	#$07
@@ -9871,9 +10293,13 @@ LB240:		lda	WKSP_ADFS_3AC_CH_FLAGS,X	; Check channel flags
 		dex					; Loop to next channel
 		bpl	LB240				; Keep going until run out of channels
 		jsr	ReloadFSMandDIR_ThenBRK				; Generate an error
+.ifdef SWRAM_SPLIT
+		ERRUP	$C0, "Too many open files"
+.else
 		.byte	$C0				; ERR=192
 		.byte	"Too many open files"
 		.byte	$00
+.endif
 ;;
 ;; Found a spare channel
 ;; ---------------------
@@ -10208,9 +10634,13 @@ LB4E2:		lda	WKSP_ADFS_317_CURDRV
 		rts
 ;;
 LB4FF:		jsr	ReloadFSMandDIR_ThenBRK
+.ifdef SWRAM_SPLIT
+		ERRUP	$C8, "Disc changed"
+.else
 		.byte	$C8				; ERR=200
 		.byte	"Disc changed"
 		.byte	$00
+.endif
 ;;
 .ifndef HD_SCSI_VFS
 
@@ -10345,8 +10775,15 @@ LB5DC:		lda	($C6),Y
 		bpl	LB5DC
 		lda	WKSP_ADFS_2B4
 		cmp	#$05
+.ifdef SWRAM_SPLIT
+		bcs	@gbpb58
+		jmp	GBPB14_S			; OSGBPB <5 - read/write file data
+@gbpb58:	jmp	GBPB58_S			; OSGBPB 5+, read filing system information
+.else
 		bcc	LB5F0				; OSGBPB <5 - read/write file data
 		jmp	LB8DA				; OSGBPB 5+, read filing system information
+.endif
+		OVL	"OVL_GBPB"
 ;;
 LB5EF:		rts
 ;;
@@ -10539,11 +10976,16 @@ LB745:		lda	WKSP_ADFS_29B,X
 		jsr	LB9CA
 LB758:		jsr	L89D8
 		jsr	LB19C
+.ifdef SWRAM_SPLIT
+		jmp	LB75E
+.endif
+		OVLEND
 LB75E:		lda	#$00
 		cmp	WKSP_ADFS_2B5
 		ldx	$C6
 		ldy	$C7
 		rts
+		OVL	"OVL_GBPB"
 ;;
 LB768:		jsr	LB9CA
 		lda	#$00
@@ -10667,8 +11109,10 @@ LB833:		ldx	ZP_ADFS_CF_CHANNEL_OFFS
 		sta	WKSP_ADFS_2B7
 		jsr	LB9CA
 		jmp	LB758
+		OVLEND
 
 
+		OVL	"OVL_GBPB58"
 ;;
 LB86B:
 		bit	ZP_ADFS_FLAGS			; Get ADFS status byte
@@ -10890,6 +11334,8 @@ LB9BB:		ldy	#$05
 		lda	$B1
 		sta	($C6),Y
 		jmp	LB925
+		OVLEND
+		OVL	"OVL_GBPB"
 ;;
 LB9CA:		lda	WKSP_ADFS_2B6
 		cmp	WKSP_ADFS_2B7
@@ -10986,6 +11432,7 @@ LBA40:		iny
 		bne	LBA1C
 		plp
 		jmp	TubeRelease
+		OVLEND
 
 
 ;;;;TODO
@@ -10995,7 +11442,7 @@ LBA40:		iny
 		.res	$6D, $0
 .elseif .def(ELK_100_FLOPPY) && (!.def(SCSI_ELK_HOG))
 		brk
-.elseif (TARGETOS <= 1)
+.elseif (TARGETOS <= 1) && (!.def(TRIM_PADDING))
 		.byte	$2E
 		.byte	$0D
 .endif
@@ -11043,6 +11490,8 @@ LBA57:		lda	#$FF
 		.byte	$A9				; 'A'corn revision 9
 		;TODOXDFS: this is actually at BFFC on BeebMasters' ROM?
 	.endif
+.elseif (TARGETOS = 1 || (!.def(HD_SCSI))) && (!.def(X_IDE_HOG)) && .def(TRIM_PADDING)
+	; nothing
 .elseif (TARGETOS = 1 || (!.def(HD_SCSI))) && (!.def(X_IDE_HOG))
 		.byte	"and Hugo."
 	.if .def(HD_IDE) && TARGETOS >= 1 && (!.def(IDE_DC))

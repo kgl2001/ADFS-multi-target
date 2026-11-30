@@ -13,11 +13,23 @@
 HD_CommandBGETBPUTsector:
 		pha
 		jsr	WaitEnsuring			; Wait for ensuring to complete
+.ifdef SCSI_IDS
+		lda	WKSP_ADFS_203,X			; Drive+sector b16-b20
+		jsr	SCSI_SelectA			; Select the drive's SCSI ID
+		bcs	@sel
+		lda	#$25				; No device at that ID: 'Not found'
+		jmp	GenerateError
+@sel:
+.else
 		jsr	SCSI_StartCommand2		; Set SCSI to command mode
+.endif
 		pla
 		jsr	SCSI_SendCMDByte		; Send command
 		lda	WKSP_ADFS_203,X
 		sta	WKSP_ADFS_333_LASTACCDRV
+.ifdef SCSI_IDS
+		and	#$1F				; LUN 0 (the drive is the SCSI ID)
+.endif
 		jsr	SCSI_SendCMDByte		; Send sector address
 		lda	WKSP_ADFS_202,X
 		jsr	SCSI_SendCMDByte

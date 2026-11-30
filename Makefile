@@ -27,7 +27,11 @@ ROMNAMES= 	masIDE \
 		elkIDE_hog \
 		masVFS_Pi1MHz \
 		bbcVFS_Pi1MHz_lo \
-		bbcVFS_Pi1MHz_hi
+		bbcVFS_Pi1MHz_hi \
+		bbcSCSI_ID \
+		masSCSI_ID \
+		bbcADFS_IB \
+		bbcADFS_ID_IB
 
 
 ROMS=$(addsuffix .rom, $(addprefix $(BUILDDIR)/, $(ROMNAMES)))
@@ -43,7 +47,25 @@ all:: roms ssd compares
 VFSIB=VFS202IB
 VFSIB_ROMS=$(BUILDDIR)/$(VFSIB)LO $(BUILDDIR)/$(VFSIB)HI
 
-roms: $(ROMS) $(VFSIB_ROMS)
+# ADFS split over two sideways banks (src/OVL.asm): one link makes both images,
+# the upper one as build/<name>_hi.rom.  Release names as for VFS.
+ADFSIB_ROMS=$(BUILDDIR)/ADFS130IBLO $(BUILDDIR)/ADFS130IBHI $(BUILDDIR)/ADFS138IBLO $(BUILDDIR)/ADFS138IBHI
+
+roms: $(ROMS) $(VFSIB_ROMS) $(ADFSIB_ROMS)
+
+# check the overlay rules of the split ADFS builds (needs python3)
+check: roms
+	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_IB.dbg
+	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_ID_IB.dbg
+
+$(BUILDDIR)/ADFS130IBLO: $(BUILDDIR)/bbcADFS_IB.rom
+	cp $< $@
+$(BUILDDIR)/ADFS130IBHI: $(BUILDDIR)/bbcADFS_IB.rom
+	cp $(BUILDDIR)/bbcADFS_IB_hi.rom $@
+$(BUILDDIR)/ADFS138IBLO: $(BUILDDIR)/bbcADFS_ID_IB.rom
+	cp $< $@
+$(BUILDDIR)/ADFS138IBHI: $(BUILDDIR)/bbcADFS_ID_IB.rom
+	cp $(BUILDDIR)/bbcADFS_ID_IB_hi.rom $@
 
 $(BUILDDIR)/$(VFSIB)LO: $(BUILDDIR)/bbcVFS_Pi1MHz_lo.rom
 	cp $< $@

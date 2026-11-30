@@ -94,6 +94,56 @@ OSMODE 1.
 See src/configs/bbcVFS_Pi1MHz_lo.inc for why this is built from the Master code, and how
 that is adapted for the Model B.
 
+## SCSI drives at SCSI IDs - ADFS 1.38 (BBC) and 1.58 (Master)
+
+bbcSCSI_ID and masSCSI_ID are ADFS 1.30 and 1.50 with hard drive n at SCSI ID n, LUN 0,
+instead of LUN n of an ACB-4000 type controller at SCSI ID 0. This is for SCSI drives that
+have their own controller, and for SCSI2SD, BlueSCSI and the like. It's the SCSI_IDS
+option in the SCSI driver, and bit 3 of the version's last digit marks it (1.38, 1.58).
+
+- Selecting an ID with nothing there times out after about 120ms, and the access fails
+  with 'Not found' (error &25, as the ACB-4000 gives for a missing LUN). It's tried twice,
+  not 16 times like other errors, so a missing drive costs about 1/4 second. *BYE parks
+  drives 3 to 0 once each.
+- The LUN bits are cleared in every command (CDB byte 1), and Request Sense is sent to the
+  failing drive's ID.
+- To make room, these builds also leave out some padding, an unreachable floppy routine and
+  the hidden "and Hugo." text (TRIM_PADDING), and TRIM_REDUNDANT's redundant code. That
+  includes the check for the cursor right key at BREAK in bbcSCSI_ID: A+BREAK and F+BREAK
+  still work.
+
+## ADFS 1.30ib / 1.38ib - ADFS that doesn't raise PAGE, for a Model B with sideways RAM
+
+bbcADFS_IB is ADFS 1.30 (floppy and SCSI) split over two sideways banks so that it keeps
+all its workspace in sideways RAM, and PAGE stays at &E00. bbcADFS_ID_IB is the same with
+SCSI_IDS (1.38). One link makes both images of each:
+
+| Bank  | File                          | Release name  | Contents
+|-------|-------------------------------|---------------|-----------------------------------
+| x     | bbcADFS_IB.rom                | ADFS130IBLO   | the filing system and its workspace
+| x+1   | bbcADFS_IB_hi.rom             | ADFS130IBHI   | overlays
+| x     | bbcADFS_ID_IB.rom             | ADFS138IBLO   | as above, SCSI IDs
+| x+1   | bbcADFS_ID_IB_hi.rom          | ADFS138IBHI   |
+
+- Bank x (0-14) must be write-enabled sideways RAM; if it isn't, ADFS switches itself off.
+  Bank x+1 can be RAM or ROM. Nothing in it is IntegraB-specific.
+- Unlike the split VFS, the halves don't call each other: almost all ADFS code uses the
+  workspace, which the upper bank can't see. Instead, the filing system calls (OSFILE,
+  OSFIND, OSARGS, OSBGET/OSBPUT), the disc drivers and the service calls stay in bank x,
+  and the rest (the *command dispatcher and most commands, OSGBPB, *RUN, *CAT/*EX/*INFO,
+  *HELP, *OPT, OSWORD &70-&73, and most error messages) is kept in bank x+1. Each of those
+  parts is copied into a 768-byte area at the top of bank x's code when it's used. See
+  src/OVL.asm.
+- A *command takes about 45ms longer, for loading the dispatcher and then the command.
+  Loading and saving, and reading and writing open files, run at the same speed as 1.30.
+- Without bank x+1, files can still be loaded, saved and read; *commands give
+  "No ADFS overlays".
+- Floppy transfers to the workspace are by NMI. In case an interrupt routine in another
+  ROM has its bank paged in when the NMI comes, the NMI routine pages bank x in for each
+  byte (13 cycles more, about 30 cycles from DRQ to the data access, out of 64).
+
+scripts/ovlcheck.py checks the overlay rules from ld65's debug file; `make check` runs it.
+
 # Tools required
 
 [BeebAsm](https://github.com/stardot/beebasm)

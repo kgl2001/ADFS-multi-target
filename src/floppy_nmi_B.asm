@@ -43,6 +43,9 @@ LBC48:		jsr	LBC83				; Modify code if writing
 LBC4B:		sta	NMIVAR_WTF			; $80 for read, addr hi for write?!? TODO: investigate if this is needed!
 		lda	ZP_MOS_CURROM
 		sta	a:NMI + NMICODE_ROMOFFS
+.ifdef SWRAM_SPLIT
+		sta	a:NMI + NMICODE_BANKOFFS
+.endif
 		rts
 ;;
 ;;
@@ -98,6 +101,15 @@ NMICODE_START:
 NMICODE_STATMASK_OFFS = * - NMICODE_START - 1
 		cmp	#$03
 		bne	LBCBA
+.ifdef SWRAM_SPLIT
+; The workspace (FSM, directory, channel buffers) is in this ROM's sideways
+; RAM bank.  If an interrupt routine in another ROM is running when the NMI
+; arrives, that ROM is paged in, so page this bank in for the byte and put
+; back whatever &F4 says afterwards (LBCB8).  13 cycles.
+		lda	#$00				; Replaced with ADFS ROM number
+NMICODE_BANKOFFS = * - NMICODE_START - 1
+		sta	ROMSEL
+.endif
 NMICODE_RW:
 NMICODE_WR_OFFS = * - NMICODE_START
 ; vvvv this part changed for writing
@@ -108,7 +120,12 @@ NMICODE_RD_OFFS = * - NMICODE_START
 		bne	LBCB8
 		inc	NMI + NMICODE_RD_OFFS + 2
 ; ^^^^
-LBCB8:		pla
+LBCB8:
+.ifdef SWRAM_SPLIT
+		lda	ZP_MOS_CURROM			; Page back whatever was in
+		sta	ROMSEL
+.endif
+		pla
 		rti
 ;;
 LBCBA:		and	#$58				; Check b3, b4, b6 (CRC, Not Found, Write Prot)
