@@ -32,9 +32,14 @@
 ;*  - nothing an overlay calls (in the lower bank, or through the MOS) ever    *
 ;*    loads an overlay, so an overlay is never replaced while it's running     *
 ;*                                                                             *
-;* Without the upper bank, the filing system calls in the lower bank still     *
-;* work (LOAD, SAVE, OPENIN/OPENOUT, BGET/BPUT, OSARGS), *commands give the    *
-;* error "No ADFS overlays", and *HELP and OSWORD calls are passed on.         *
+;* Without the upper bank (or with it *UNPLUGged: its ROM type table entry is  *
+;* 0), the filing system calls in the lower bank still work (LOAD, SAVE,       *
+;* OPENIN/OPENOUT, BGET/BPUT, OSARGS), BREAK still mounts the boot drive, and  *
+;* other drives can be named in file names (":1.FILE").  But the current       *
+;* drive and directory can't be changed: *MOUNT, *DIR and every other          *
+;* *command go through the dispatcher, which is an overlay, so they (and       *
+;* OSGBPB) give "No ADFS overlays".  *HELP and OSWORD calls are passed on,     *
+;* and errors keep their numbers but have no message.                          *
 ;*******************************************************************************
 
 		.include "config.inc"
@@ -55,6 +60,7 @@
 		.import __OVLAREA_START__
 OVL_AREA	= __OVLAREA_START__
 OSRDRM		= $FFB9				; read byte from ROM Y at (&F6)
+MOS_ROMTYPES	= $02A1				; MOS ROM type table, 0 = no ROM
 OVL_VERSION	= VERBASE + .def(SCSI_IDS) * 8	; as VERSION in adfs.asm
 
 .macro OVLINFO seg
@@ -252,7 +258,10 @@ OvlLenHi:	.byte	>(__OVL_DISP_SIZE__-1), >(__OVL_GBPB_SIZE__-1), >(__OVL_GBPB58_S
 ;-------------------------------------------------------------------------------
 ; OVL_Reset - called at the end of service 2 on every reset.  Looks for the
 ; overlay bank at this bank + 1 and empties the overlay area (so a new upper
-; image is always picked up).  Preserves X and Y.
+; image is always picked up).  The bank counts as missing if its entry in the
+; MOS ROM type table is 0, so *UNPLUG (IBOS, or anything else that clears the
+; entry) works on it: as for other ROMs, from the next BREAK.  (IBOS clears
+; unplugged banks' entries before service 2 reaches us.)  Preserves X and Y.
 ;-------------------------------------------------------------------------------
 OVL_Reset:	txa
 		pha
@@ -270,6 +279,8 @@ OVL_Reset:	txa
 		lda	#$FF				; assume it isn't there
 		cpy	#$10
 		bcs	@set
+		ldx	MOS_ROMTYPES,Y			; unplugged (*UNPLUG, or type
+		beq	@set				; cleared): treat as missing
 		lda	#>UpperTitle
 		sta	$F7
 		ldx	#UpperTitleLen-1

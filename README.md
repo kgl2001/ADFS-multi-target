@@ -142,8 +142,14 @@ SCSI_IDS (1.38). One link makes both images of each:
   src/OVL.asm.
 - A *command takes about 45ms longer, for loading the dispatcher and then the command.
   Loading and saving, and reading and writing open files, run at the same speed as 1.30.
-- Without bank x+1, files can still be loaded, saved and read; *commands give
-  "No ADFS overlays".
+- Without bank x+1, files can still be loaded, saved and read (BREAK still mounts the
+  boot drive, and other drives can be named in file names, e.g. ":1.FILE"). But the
+  current drive and directory can't be changed, because *MOUNT, *DIR and the other
+  *commands all go through the command dispatcher, which is an overlay: they, and
+  OSGBPB, give "No ADFS overlays". *HELP ADFS shows nothing, and other errors keep
+  their numbers but have no message. ADFS looks for bank x+1 at every BREAK, and treats
+  it as missing if its entry in the MOS ROM type table is 0, so *UNPLUG on it (IBOS, or
+  any utility that clears the entry) takes effect from the next BREAK, as for any ROM.
 - Floppy transfers to the workspace are by NMI. In case an interrupt routine in another
   ROM has its bank paged in when the NMI comes, the NMI routine pages bank x in for each
   byte (13 cycles more, about 30 cycles from DRQ to the data access, out of 64).
