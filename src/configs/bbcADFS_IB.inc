@@ -6,9 +6,9 @@ __CONFIG_INC__:
 ; --------------------------------------------------------------------------
 ; ADFS 1.30 (floppy + SCSI) for a Model B with sideways RAM, e.g. an IntegraB.
 ; Two images, made by one link (see src/OVL.asm):
-;   bbcADFS_IB.rom    (ADFS130IBLO) - the filing system and all its
+;   bbcADFS_IB.rom    (ADFS130IBL) - the filing system and all its
 ;                     workspace; sideways RAM bank x, write-enabled
-;   bbcADFS_IB_hi.rom (ADFS130IBHI) - the less used parts (most *commands,
+;   bbcADFS_IB_hi.rom (ADFS130IBH) - the less used parts (most *commands,
 ;                     OSGBPB, *RUN, *CAT/*EX/*INFO, *HELP, OSWORD &70-&73);
 ;                     bank x+1, RAM or ROM
 ; Each of those parts is copied into an area at the top of the lower bank's

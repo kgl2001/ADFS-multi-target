@@ -120,10 +120,10 @@ SCSI_IDS (1.38). One link makes both images of each:
 
 | Bank  | File                          | Release name  | Contents
 |-------|-------------------------------|---------------|-----------------------------------
-| x     | bbcADFS_IB.rom                | ADFS130IBLO   | the filing system and its workspace
-| x+1   | bbcADFS_IB_hi.rom             | ADFS130IBHI   | overlays
-| x     | bbcADFS_ID_IB.rom             | ADFS138IBLO   | as above, SCSI IDs
-| x+1   | bbcADFS_ID_IB_hi.rom          | ADFS138IBHI   |
+| x     | bbcADFS_IB.rom                | ADFS130IBL    | the filing system and its workspace
+| x+1   | bbcADFS_IB_hi.rom             | ADFS130IBH    | overlays
+| x     | bbcADFS_ID_IB.rom             | ADFS138IBL    | as above, SCSI IDs
+| x+1   | bbcADFS_ID_IB_hi.rom          | ADFS138IBH    |
 
 - Bank x (0-14) must be write-enabled sideways RAM; if it isn't, ADFS switches itself off.
   Bank x+1 can be RAM or ROM. Nothing in it is IntegraB-specific.
