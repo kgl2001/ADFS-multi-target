@@ -133,7 +133,9 @@ UpperTitle:	.byte	"ADFS overlays",0		; OVL_Reset checks this title
 UpperTitleLen	= * - UpperTitle
 		.byte	(OVL_VERSION >> 8)+'0', '.', ((OVL_VERSION & $F0) >> 4)+'0', (OVL_VERSION & $0F)+'0'
 		.byte	"sr"
-.ifdef SCSI_IDS
+.ifdef SCSI_MULTI_HA
+		.byte	"ha"
+.elseif .def(SCSI_IDS)
 		.byte	"id"
 .endif
 		.byte	0

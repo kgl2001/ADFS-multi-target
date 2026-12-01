@@ -31,7 +31,7 @@ LAB9B:
 		pha
 .endif
 		lda	#$00
-		sta	SCSI_IRQEN
+		HAR	sta, SCSI_IRQEN
 .ifdef USE65C12
 		lda	#ADFS_FLAGS_ENSURING
 		trb	ZP_ADFS_FLAGS			; Clear 'files being ensured'
@@ -40,13 +40,13 @@ LAB9B:
 		clc					; ; and #ADFS_FLAGS_ENSURING EOR &FF
 		rol	ZP_ADFS_FLAGS
 .endif
-		lda	SCSI_DATA
+		HAR	lda, SCSI_DATA
 .ifdef HD_SCSI_VFS
 		jsr	SCSI_WaitforReq_noCLI
 .else
 		jsr	SCSI_WaitforReq
 .endif
-		ora	SCSI_DATA			; Get SCSI result
+		HAR	ora, SCSI_DATA			; Get SCSI result
 		sta	WKSP_ADFS_331			; Save for error handler later
 .ifdef SWRAM_SPLIT
 		jmp	Svc5_Claim			; Restore Y,X, claim call (OVL.asm)

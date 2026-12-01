@@ -27,7 +27,7 @@ HD_BPUT_WriteSector:
 ;; Write a BPUT buffer to hard drive
 ;; ---------------------------------
 LAB76:		lda	($BC),Y				; Get byte from buffer
-		sta	SCSI_DATA			; Send to hard drive
+		HAR	sta, SCSI_DATA			; Send to hard drive
 		iny
 		bne	LAB76				; Loop for 256 bytes
 .ifdef USE65C12
@@ -39,4 +39,4 @@ LAB76:		lda	($BC),Y				; Get byte from buffer
 		sta	ZP_ADFS_FLAGS
 .endif
 		dey
-		sty	SCSI_IRQEN			; Set &FC43 to &FF
+		HAR	sty, SCSI_IRQEN			; Set &FC43 to &FF

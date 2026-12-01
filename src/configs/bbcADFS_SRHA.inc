@@ -1,0 +1,28 @@
+.ifndef __CONFIG_INC__
+__CONFIG_INC__:
+
+; Build file for BBC ADFS with SCSI drivers, split over two sideways banks so
+; that it doesn't raise PAGE, with one hard drive per SCSI host adaptor
+; --------------------------------------------------------------------------
+; ADFS 1.30srha (floppy + SCSI) for a Model B with sideways RAM: hard drive n
+; is the device at SCSI ID 0, LUN 0 on the host adaptor at &FC40+4n (&FC40,
+; &FC44, &FC48, &FC4C).  Other IDs and LUNs aren't used.  The adaptor is
+; chosen by patching the code's adaptor addresses (HAR in hardware.inc), so
+; this build has to run from sideways RAM.
+; Two images, made by one link (see src/OVL.asm):
+;   bbcADFS_SRHA.rom    (ADFS13SHAL) - the filing system and all its
+;                     workspace; sideways RAM bank x, write-enabled
+;   bbcADFS_SRHA_hi.rom (ADFS13SHAH) - the less used parts (most *commands,
+;                     OSGBPB, *RUN, *CAT/*EX/*INFO, *HELP, OSWORD &70-&73);
+;                     bank x+1, RAM or ROM
+
+TARGETOS		:=	1		; 1=BBC B (also B+)
+FLOPPY		:=	1		; Floppy drivers
+HD_SCSI		:=	1		; SCSI drivers
+TRIM_REDUNDANT	:=	1
+TRIM_PADDING	:=	1
+SWRAM_SPLIT	:=	1		; see src/OVL.asm
+SCSI_IDS	:=	1		; select by ID, with a timeout; LUN 0
+SCSI_MULTI_HA	:=	1		; ...ID 0 on adaptor n (see SCSI_SelectA)
+
+.endif

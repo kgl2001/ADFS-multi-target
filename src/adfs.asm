@@ -194,11 +194,18 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;	       (SWRAM_SPLIT); doesn't raise PAGE
 ;	  id = hard drives at SCSI IDs 0-3, LUN 0, not LUNs 0-3 of ID 0
 ;	       (SCSI_IDS)
+;	  ha = one hard drive per host adaptor, &FC40+4n, at ID 0, LUN 0
+;	       (SCSI_MULTI_HA)
 ; and their *HELP text adds a revision, " rN" (ADFS_REVISION), as in JGH's
 ; "1.33r23": the number and letters say what the ROM is, the revision which
 ; release of it.  E.g. "1.30srid", *HELP "Advanced DFS 1.30srid r1".
 .if .def(SWRAM_SPLIT) || .def(SCSI_IDS)
 ADFS_REVISION = 1
+.endif
+; HA_ROOM: the split multi-adaptor build, which moves a little more into its
+; overlays to make room for the adaptor code (see SCSI_UseHA)
+.if .def(SWRAM_SPLIT) && .def(SCSI_MULTI_HA)
+HA_ROOM = 1
 .endif
 .endif
 ;;;;; NOTE: currently the ELK_MINCE_COMPACT forces version 1.30
@@ -243,7 +250,9 @@ L8000:		.byte	$00,$00,$00			; No language entry
 .ifdef SWRAM_SPLIT
 		.byte	"sr"				; split, workspace in sideways RAM
 .endif
-.ifdef SCSI_IDS
+.ifdef SCSI_MULTI_HA
+		.byte	"ha"				; one drive per host adaptor
+.elseif .def(SCSI_IDS)
 		.byte	"id"				; drives at SCSI IDs
 .endif
 L8017:		.byte	$00				; Copyright string
@@ -450,9 +459,9 @@ lp:		lda	IDE_STATUS			; Get IDE status
 .if .def(HD_SCSI)
 .proc SCSI_GetStatus
 		php
-lp:		lda	SCSI_STATUS			; Get SCSI status
+lp:		HAR	lda, SCSI_STATUS			; Get SCSI status
 		sta	ZP_ADFS_HD_STATUS		; Save this value
-		lda	SCSI_STATUS			; Get SCSI status
+		HAR	lda, SCSI_STATUS			; Get SCSI status
 		cmp	ZP_ADFS_HD_STATUS		; Compare with previous status
 		bne	lp				; Loop until status stays same
 .ifdef HD_SCSI_VFS
@@ -580,6 +589,90 @@ SCSI_StartCommand:
 		txa					; (SCSI_ReturnA restores X, Y)
 		jmp	SCSI_ReturnA
 
+.ifdef SCSI_MULTI_HA
+; SCSI_SelectA - multi-adaptor build: hard drive n (b5-b6 of A) is the device
+; at SCSI ID 0, LUN 0 on the host adaptor at &FC40+4n.  Points the adaptor
+; accesses at that adaptor (SCSI_UseHA), checks the adaptor is there, then
+; selects ID 0.  Returns Y=0, X preserved, C=1 if the device answered, C=0 and
+; A=&25 if there's no adaptor or the device didn't answer within about 120ms.
+SCSI_SelectA:
+		stx	@x+1				; (code is in sideways RAM)
+.ifndef FLOPPY
+		cmp	#$80				; drives 4-7: no such drive
+		bcs	@none				; (they'd be floppies)
+.endif
+		and	#$60				; drive 0-3, in b5-b6...
+		lsr	A
+		lsr	A
+		lsr	A				; ...times 4
+		ora	#$40				; &FC40, &FC44, &FC48, &FC4C
+		jsr	SCSI_UseHA
+.ifndef SWRAM_SPLIT
+		bne	@none				; (running from ROM: see SCSI_UseHA)
+.endif
+		jsr	HA_Detect			; adaptor there?
+		bne	@none
+@free:		jsr	SCSI_GetStatus			; Wait until the bus is free
+		and	#$02
+		bne	@free				; leaves A=0
+		tay					; Y=0: 256 tries
+		lda	#$01				; ID 0
+		HAR	sta, SCSI_DATA			; Target ID on the data bus
+		HAR	sta, SCSI_SELECT		; Assert SEL
+		sec
+@wait:		lda	#$C0				; About 256 x 0.48ms
+@dly:		sbc	#$01
+		bne	@dly
+		jsr	SCSI_GetStatus			; BUSY from the target?
+		and	#$02
+		bne	@ok				; Yes, C=1
+		dey
+		bne	@wait
+		HAR	sty, SCSI_DATA			; Timed out: take the ID off the bus
+@none:		lda	#$25				; 'Not found'
+		clc
+@ok:		ldy	#$00
+@x:		ldx	#$00
+SCSI_SelectRts:	rts
+
+; SCSI_UseHA - point every HAR instruction (the ones that address the host
+; adaptor, listed in segment HA_SITES) at the adaptor whose registers start at
+; &FC00+A: &40, &44, &48 or &4C.  Nothing to do if it's the one in use.  The
+; code, and HA_Cur, are in sideways RAM, so they stay in step over BREAK.
+; Corrupts A, X.  Not split (Master): returns EQ if the instructions now
+; point there, NE if the ROM isn't in sideways RAM, so it can't change them
+; (then only the drive on &FC40 can be used).  The split build doesn't need
+; this: it switches itself off at BREAK if bank x isn't RAM.
+SCSI_UseHA:
+		cmp	HA_Cur
+		beq	@rts
+		sta	HA_Cur
+.ifndef SWRAM_SPLIT
+		cmp	HA_Cur				; did it stick?
+		bne	@rts				; no: in ROM
+.endif
+		.import	__HA_SITES_LOAD__, __HA_SITES_SIZE__
+		ldx	#<(__HA_SITES_SIZE__-2)
+@lp:		lda	__HA_SITES_LOAD__,X		; address of an operand
+		sta	@ld+1
+		sta	@st+1
+		lda	__HA_SITES_LOAD__+1,X
+		sta	@ld+2
+		sta	@st+2
+@ld:		lda	$FFFF
+		and	#$03				; keep the register
+		ora	HA_Cur				; new adaptor
+@st:		sta	$FFFF
+		dex
+		dex
+		bpl	@lp
+.ifndef SWRAM_SPLIT
+		inx					; X=&FE: make it 0, EQ
+		inx
+.endif
+@rts:		rts
+HA_Cur:		.byte	<SCSI_DATA			; as the HAR instructions are built
+.else
 ; SCSI_SelectA - select SCSI ID (b5-b7 of A).  Returns Y=0, X preserved,
 ; C=1 if the device answered, C=0 and A=&25 if it didn't within about 120ms.
 SCSI_SelectA:
@@ -596,8 +689,8 @@ SCSI_SelectA:
 @mask:		rol	A				; A = 1 << ID
 		dey
 		bpl	@mask				; leaves Y=&FF
-		sta	SCSI_DATA			; Target ID on the data bus
-		sta	SCSI_SELECT			; Assert SEL
+		HAR	sta, SCSI_DATA			; Target ID on the data bus
+		HAR	sta, SCSI_SELECT			; Assert SEL
 @wait:		lda	#$C0				; About 255 x 0.48ms
 @dly:		sbc	#$01				; (C=1 after the first pass)
 		bne	@dly
@@ -606,11 +699,12 @@ SCSI_SelectA:
 		bne	@ok				; Yes, C=1
 		dey
 		bne	@wait
-		sty	SCSI_DATA			; Timed out: take the ID off the bus
+		HAR	sty, SCSI_DATA			; Timed out: take the ID off the bus
 		lda	#$25				; 'Not found'
 		clc
 @ok:		ldy	#$00
 SCSI_SelectRts:	rts
+.endif
   .if TARGETOS > 1
 		.popseg
   .endif
@@ -641,8 +735,8 @@ L8083:		jsr	SCSI_GetStatus			; Get SCSI status
 		LDA #16					; Host ID
 .endif
 
-		sta	SCSI_DATA			; Write to SCSI data
-		sta	SCSI_SELECT			; Write to SCSI select to strobe it
+		HAR	sta, SCSI_DATA			; Write to SCSI data
+		HAR	sta, SCSI_SELECT			; Write to SCSI select to strobe it
 L8091:		jsr	SCSI_GetStatus			; Get SCSI status
 		and	#$02				; BUSY?
 		beq	L8091				; Loop until BUSY
@@ -914,6 +1008,9 @@ L82F4:		cmp	#$40				; Floppy drive error &10 (WRPROT)?
 .endif
 ;;
 L830B:		jsr	L834E				; Do something, then generate an error
+.ifdef HA_ROOM				; (room for the adaptor code)
+		ERRUP	$C9, "Disc protected"
+.else
 		.byte	$C9				; ERR=201
 .ifdef HD_SCSI_VFS
 		.byte	"Disc read only"
@@ -921,6 +1018,7 @@ L830B:		jsr	L834E				; Do something, then generate an error
 		.byte	"Disc protected"
 .endif
 		.byte	$00
+.endif
 ;
 .ifdef HD_IDE
 TubeStore:
@@ -1046,7 +1144,7 @@ SCSI_send_byteA:
 		eor	#$FF
 	.endif
  .endif
-		sta	SCSI_DATA
+		HAR	sta, SCSI_DATA
 		lda	#$00				; Return Ok
 		rts
 L8349:		pla					; Drop return address
@@ -1711,6 +1809,13 @@ ReadBreak:
 		jsr	L9A88
 		and	#$01
 		rts
+  .elseif .def(HA_ROOM)			; (room for the adaptor code)
+		.byte	0				; as ERRUP, after the number
+		.word	L868D_txt
+		.pushseg
+		.segment "upper_errs"
+L868D_txt:	.byte	"Compaction required", 0
+		.popseg
   .else
 		.byte	"Compaction required"
 		.byte	$00
@@ -2615,7 +2720,7 @@ L8BA2:
   .if .def(HD_SCSI_VFS)
   		jsr	SCSI_WaitforReq
   .endif
-		lda	SCSI_DATA			; Get byte from hard drive
+		HAR	lda, SCSI_DATA			; Get byte from hard drive
 .endif
 .ifdef HD_IDE
 L8BA2:
@@ -5193,8 +5298,28 @@ DriveNotPresent:
 .endif ; TAEGETOS = 1
 .endif ; TARGETOS <> 0
 .elseif .def(HD_SCSI)
+  .ifdef SCSI_MULTI_HA
+; Multi-adaptor build: EQ if any of the four adaptors is there.  Tries &FC4C
+; down to &FC40, and leaves the HAR instructions pointing at the first found.
 HD_InitDetectBoot:
 HD_InitDetect:
+		lda	#$4C
+@lp:		jsr	SCSI_UseHA
+		jsr	HA_Detect			; EQ - this one's there
+		beq	@rts
+		lda	HA_Cur
+		sec
+		sbc	#$04
+		cmp	#$40
+		bcs	@lp				; (none: NE)
+@rts:		rts
+; HA_Detect - EQ if the adaptor the HAR instructions point at is there.
+; Corrupts A, X.
+HA_Detect:
+  .else
+HD_InitDetectBoot:
+HD_InitDetect:
+  .endif
 		lda	#$5A
 		jsr	L9A75
 		bne	L9A7E
@@ -5205,19 +5330,19 @@ L9A75:
 		eor	#$FF
 	.endif
  .endif
-		sta	SCSI_DATA
+		HAR	sta, SCSI_DATA
  .if .def(HD_SCSI_VFS)
  	.if  (!.def(HD_SCSI_VFS_NO_INVERT))
 		eor	#$FF
 	.endif
  .endif
 .ifdef USE65C12
-		stz	SCSI_IRQEN
+		HAR	stz, SCSI_IRQEN
 .else
 		ldx	#0
-		stx	SCSI_IRQEN
+		HAR	stx, SCSI_IRQEN
 .endif
-		cmp	SCSI_DATA
+		HAR	cmp, SCSI_DATA
 L9A7E:		rts
 .elseif .def(HD_SCSI2)
 HD_InitDetect:
@@ -6848,11 +6973,14 @@ L9DEC:		lda	WKSP_ADFS_215_DSKOPSAV_RET,Y
 .else
 		bmi	L9DB4
 .endif
-.ifdef SWRAM_SPLIT
+.if .def(SWRAM_SPLIT) && (!.def(HA_ROOM))
 		jmp	L9DF6				; (as before, if N were ever clear)
 .endif
 		OVLEND
 ;;
+.ifdef HA_ROOM				; only *HELP uses it: in its overlay
+		OVL	"OVL_DISP"
+.endif
 L9DF6:		jsr	L92A8
 
 .ifdef HD_SCSI_VFS
@@ -6889,7 +7017,9 @@ L9DF6:		jsr	L92A8
 .ifdef SWRAM_SPLIT
 		.byte	"sr"				; split, workspace in sideways RAM
 .endif
-.ifdef SCSI_IDS
+.ifdef SCSI_MULTI_HA
+		.byte	"ha"				; one drive per host adaptor
+.elseif .def(SCSI_IDS)
 		.byte	"id"				; drives at SCSI IDs
 .endif
 .ifdef ADFS_REVISION
@@ -6898,7 +7028,9 @@ L9DF6:		jsr	L92A8
 		.byte	$8D
 .endif
 		rts
+.ifndef HA_ROOM
 		OVL	"OVL_DISP"
+.endif
 Serv9:
 
 		tya
@@ -8057,6 +8189,52 @@ LA389:		lda	WKSP_ADFS_215_DSKOPSAV_RET,X
 		rts
 		OVLEND
 ;;
+.ifdef HA_ROOM				; (room for the adaptor code: a copy in each
+		OVL	"OVL_RENAME"		; overlay that uses it)
+LA394_N:
+		jsr	LA4F5
+		lda	$B5
+		pha
+		lda	$B4
+		pha
+		jsr	LA4F5
+		ldy	#$00				; Caller may need this
+		lda	($B4),Y				; Check first character of filename
+		cmp	#$20
+		bcc	:+
+		jmp	LA3CB
+:
+		pla
+		sta	$B4
+		sta	WKSP_ADFS_240
+		pla
+		sta	$B5
+		sta	WKSP_ADFS_241
+		rts
+		OVLEND
+		OVL	"OVL_COPY"
+LA394_C:
+		jsr	LA4F5
+		lda	$B5
+		pha
+		lda	$B4
+		pha
+		jsr	LA4F5
+		ldy	#$00				; Caller may need this
+		lda	($B4),Y				; Check first character of filename
+		cmp	#$20
+		bcc	:+
+		jmp	LA3CB
+:
+		pla
+		sta	$B4
+		sta	WKSP_ADFS_240
+		pla
+		sta	$B5
+		sta	WKSP_ADFS_241
+		rts
+		OVLEND
+.else
 LA394:		jsr	LA4F5
 		lda	$B5
 		pha
@@ -8074,9 +8252,15 @@ LA394:		jsr	LA4F5
 		sta	$B5
 		sta	WKSP_ADFS_241
 		rts
+.endif
 ;;
 		OVL	"OVL_RUN"
-LA3B5:		jsr	LA4B1
+LA3B5:
+.ifdef HA_ROOM
+		jsr	LA4B1_R
+.else
+		jsr	LA4B1
+.endif
 .ifdef SWRAM_SPLIT
 		jmp	LA3CB
 .endif
@@ -8115,10 +8299,18 @@ starRUN:		lda	$B4
 		sta	$B4
 		lda	$C1
 		sta	$B5
+.ifdef HA_ROOM
+		jsr	LA49E_R
+.else
 		jsr	LA49E
+.endif
 		jsr	L8BBE
 		bne	LA3B5
+.ifdef HA_ROOM
+		jsr	LA4B1_R
+.else
 		jsr	LA4B1
+.endif
 LA3FE:		lda	$B4
 		sta	WKSP_ADFS_2A2
 		lda	$B5
@@ -8221,6 +8413,40 @@ LA492:		lda	WKSP_ADFS_314,Y			; Copy CURRENT to LIB
 		OVLEND
 LA49B:		jmp	L89D8				; Finish by loading $
 ;;
+.ifdef HA_ROOM				; (room for the adaptor code: copies)
+		OVL	"OVL_RUN"
+LA49E_R:	ldy	#$03
+:		lda	WKSP_ADFS_314,Y
+		sta	WKSP_ADFS_230,Y
+		lda	WKSP_ADFS_318,Y
+		sta	WKSP_ADFS_22C_CSD,Y
+		dey
+		bpl	:-
+		jmp	L89D8				; (LA49B)
+LA4B1_R:	ldy	#$03
+:		lda	WKSP_ADFS_230,Y
+		sta	WKSP_ADFS_22C_CSD,Y
+		dey
+		bpl	:-
+		rts
+		OVLEND
+		OVL	"OVL_CAT"
+LA49E_C:	ldy	#$03
+:		lda	WKSP_ADFS_314,Y
+		sta	WKSP_ADFS_230,Y
+		lda	WKSP_ADFS_318,Y
+		sta	WKSP_ADFS_22C_CSD,Y
+		dey
+		bpl	:-
+		jmp	L89D8				; (LA49B)
+LA4B1_C:	ldy	#$03
+:		lda	WKSP_ADFS_230,Y
+		sta	WKSP_ADFS_22C_CSD,Y
+		dey
+		bpl	:-
+		rts
+		OVLEND
+.else
 LA49E:		ldy	#$03
 LA4A0:		lda	WKSP_ADFS_314,Y
 		sta	WKSP_ADFS_230,Y
@@ -8235,19 +8461,38 @@ LA4B3:		lda	WKSP_ADFS_230,Y
 		dey
 		bpl	LA4B3
 		rts
+.endif
 
 		OVL	"OVL_CAT"
 ; *LCAT
 ; =====
-starLCAT:		jsr	LA49E
+starLCAT:
+.ifdef HA_ROOM
+		jsr	LA49E_C
+.else
+		jsr	LA49E
+.endif
+.ifdef HA_ROOM
+		jsr	LA4B1_C
+.else
 		jsr	LA4B1
+.endif
 		jsr	L93DB				; CAT the library
 		jmp	L89D8
 
 ; *LEX
 ; ====
-starLEX:		jsr	LA49E
+starLEX:
+.ifdef HA_ROOM
+		jsr	LA49E_C
+.else
+		jsr	LA49E
+.endif
+.ifdef HA_ROOM
+		jsr	LA4B1_C
+.else
 		jsr	LA4B1
+.endif
 		jsr	L943D				; EX the library
 		jmp	L89D8
 		OVLEND
@@ -8386,7 +8631,12 @@ LA579:		iny
 		bne	LA570
 LA57C:		cmp	#'.'
 		beq	LA579
-LA580:		jsr	LA394
+LA580:
+.ifdef HA_ROOM
+		jsr	LA394_N
+.else
+		jsr	LA394
+.endif
 		jsr	LA534
 		lda	#<WKSP_ADFS_240			; &B8/9=>&C240, control block in workspace
 		sta	$B8
@@ -8459,7 +8709,11 @@ LA5CA:		cmp	WKSP_ADFS_234,Y
 		sta	$B5
 		pla
 		sta	$B4
+.ifdef HA_ROOM
+		jsr	LA394_N
+.else
 		jsr	LA394
+.endif
 LA5DE:		ldy	#$00
 LA5E0:		lda	($B4),Y
 		cmp	#$2E
@@ -8562,7 +8816,11 @@ LA65B:		lda	($B6),Y
 		iny
 		cpy	#$04
 		bne	LA65B
+.ifdef HA_ROOM
+		jsr	LA394_N
+.else
 		jsr	LA394
+.endif
 		ldy	#$18
 		ldx	#$02
 LA66D:		lda	($B6),Y
@@ -8958,7 +9216,11 @@ LA887:		lda	WKSP_ADFS_314,Y
 		sta	WKSP_ADFS_22C_CSD,Y
 		dey
 		bpl	LA887
+.ifdef HA_ROOM
+		jsr	LA394_C
+.else
 		jsr	LA394
+.endif
 		jsr	L8743
 		bne	LA89B
 		jmp	L8760
@@ -11040,6 +11302,23 @@ LB745:		lda	WKSP_ADFS_29B,X
 		jsr	LB9CA
 LB758:		jsr	L89D8
 		jsr	LB19C
+.ifdef HA_ROOM				; (room for the adaptor code: copies)
+LB75E_G:
+		lda	#$00
+		cmp	WKSP_ADFS_2B5
+		ldx	$C6
+		ldy	$C7
+		rts
+		OVLEND
+		OVL	"OVL_GBPB58"
+LB75E_5:
+		lda	#$00
+		cmp	WKSP_ADFS_2B5
+		ldx	$C6
+		ldy	$C7
+		rts
+		OVLEND
+.else
 .ifdef SWRAM_SPLIT
 		jmp	LB75E
 .endif
@@ -11049,6 +11328,7 @@ LB75E:		lda	#$00
 		ldx	$C6
 		ldy	$C7
 		rts
+.endif
 		OVL	"OVL_GBPB"
 ;;
 LB768:		jsr	LB9CA
@@ -11080,8 +11360,12 @@ LB798:		lda	WKSP_ADFS_240,Y
 LB7A5:		lda	WKSP_ADFS_241
 		ora	WKSP_ADFS_242
 		ora	WKSP_ADFS_243
+.ifdef HA_ROOM				; (a byte for the copy of LB75E)
+		beq	LB82B
+.else
 		bne	LB7B3
 		jmp	LB82B
+.endif
 ;;
 LB7B3:		lda	#$01
 		sta	WKSP_ADFS_215_DSKOPSAV_RET
@@ -11308,7 +11592,11 @@ LB915:		lda	WKSP_ADFS_100_FSM_S1 + $FD	; Get boot option
 		rol	A
 		jsr	LB8A5				; Store drive number
 LB925:		jsr	TubeRelease				; Release Tube
+.ifdef HA_ROOM
+		jmp	LB75E_5				; Restore X/Y, return A=0
+.else
 		jmp	LB75E				; Restore X/Y, return A=0
+.endif
 ;;
 LB92B:		jsr	LB86B
 		lda	#$01

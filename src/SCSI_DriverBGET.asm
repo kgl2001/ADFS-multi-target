@@ -20,7 +20,7 @@ LACCD:
 .ifdef HD_SCSI_VFS
 		jsr	SCSI_WaitforReq
 .endif
-		lda	SCSI_DATA			; Get byte from hard drive
+		HAR	lda, SCSI_DATA			; Get byte from hard drive
 		sta	($BE),Y				; Store to buffer
 		iny
 		bne	LACCD				; Loop for 256 bytes

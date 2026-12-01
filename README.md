@@ -108,6 +108,7 @@ digits (&30, &50).
 |---------|------------------------------------------------------------------------------
 | sr      | split over two sideways banks, workspace in sideways RAM; doesn't raise PAGE
 | id      | hard drives at SCSI IDs 0-3, LUN 0, rather than LUNs 0-3 of SCSI ID 0
+| ha      | one hard drive per SCSI host adaptor (&FC40, &FC44, &FC48, &FC4C), at ID 0, LUN 0
 
 *HELP adds a revision, as in JGH's "1.33r23": the number and letters say what the ROM is,
 and the revision which release of it, e.g. "Advanced DFS 1.30srid r1". All four builds
@@ -120,6 +121,8 @@ tag the release in git.
 | masSCSI_ID   | 150id        | 1.50id r1      | &50
 | bbcADFS_SR   | 1.30sr       | 1.30sr r1      | &30
 | bbcADFS_SRID | 1.30srid     | 1.30srid r1    | &30
+| bbcADFS_SRHA | 1.30srha     | 1.30srha r1    | &30
+| masSCSI_HA   | 150ha        | 1.50ha r1      | &50
 
 These four builds also set up the extended vectors differently. The original code
 writes the ROM number into every byte of its table that is &FF, so a filing system
@@ -158,6 +161,8 @@ of each:
 | x+1   | bbcADFS_SR_hi.rom             | ADFS130SRH    | overlays
 | x     | bbcADFS_SRID.rom              | ADFS13SIDL    | as above, SCSI IDs
 | x+1   | bbcADFS_SRID_hi.rom           | ADFS13SIDH    |
+| x     | bbcADFS_SRHA.rom              | ADFS13SHAL    | as above, one drive per host adaptor
+| x+1   | bbcADFS_SRHA_hi.rom           | ADFS13SHAH    |
 
 - Bank x (0-14) must be write-enabled sideways RAM; if it isn't, ADFS switches itself off.
   Bank x+1 can be RAM or ROM. Nothing in it is IntegraB-specific, though so far it has
@@ -184,6 +189,42 @@ of each:
   byte (13 cycles more, about 30 cycles from DRQ to the data access, out of 64).
 
 scripts/ovlcheck.py checks the overlay rules from ld65's debug file; `make check` runs it.
+
+## ADFS 1.30srha - one hard drive per SCSI host adaptor (Model B, sideways RAM)
+
+bbcADFS_SRHA is 1.30sr for up to four SCSI host adaptors, each at its own address: hard
+drive n is the device at SCSI ID 0, LUN 0 on the adaptor at &FC40+4n:
+
+| Drive | Adaptor
+|-------|---------
+| 0     | &FC40-&FC43
+| 1     | &FC44-&FC47
+| 2     | &FC48-&FC4B
+| 3     | &FC4C-&FC4F
+
+Other IDs and LUNs on each adaptor aren't used. Floppies are drives 4-7 as usual. This is
+for mixing, say, a real SCSI disc on one adaptor with a Pi1MHz BeebSCSI on another (its
+address is set with `Harddisc_addr` in the Pi1MHz configuration; BeebSCSI0 is the image
+it gives at ID 0).
+
+- Every instruction that addresses the adaptor is written `HAR op, reg` (in
+  includes/hardware.inc). In this build the macro also lists the address of each one's
+  operand (segment HA_SITES), and SCSI_UseHA rewrites their low bytes when a command
+  goes to a different adaptor from the last one. So the build has to run from sideways
+  RAM, as the split builds do anyway; the transfer loops are unchanged.
+- Before each selection ADFS checks that the adaptor is there (the data register test it
+  uses at BREAK). A drive with no adaptor gives 'Not found' straight away; one whose
+  adaptor is there but with nothing at ID 0 gets the usual selection timeout.
+- At BREAK ADFS looks for any of the four adaptors. As with 1.30srid, if there's nothing
+  at drive 0, use CTRL-F-BREAK (or *MOUNT another drive).
+- To make room in bank x, a few small routines used only by overlays have a copy in each
+  overlay that uses them, the *HELP banner moved into its overlay, and two more error
+  messages moved to bank x+1.
+
+masSCSI_HA (150ha) is the same for the Master, as a single 16K ROM. Master ADFS already
+keeps its workspace in its own RAM, so it doesn't need splitting, but to make room it
+has no floppy drivers: drives 4-7 give 'Not found'. Load it into sideways RAM (banks
+4-7); run from ROM it can't change its adaptor addresses, so only drive 0 (&FC40) works.
 
 # Tools required
 
