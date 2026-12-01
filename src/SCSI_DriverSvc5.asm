@@ -2,6 +2,7 @@
 		.include "os.inc"
 		.include "workspace.inc"
 		.include "hardware.inc"
+		.include "ovl.inc"
 
 		.export Svc5_IRQ
 .ifndef HD_SCSI_VFS
@@ -64,7 +65,11 @@ LABB4:		lda	WKSP_ADFS_331			; Get SCSI result from IRQ handler
 		sta	WKSP_ADFS_331			; Clear the flag
 		ldx	WKSP_ADFS_2D4			; Get channel being used
 		jsr	GenerateErrorSuffX				; Generate 'Data lost' error with X=channel
+.if .def(SWRAM_SPLIT) && .def(SCSI_MAP)			; (room for the drive mapping)
+		ERRUP	$CA, "Data lost, channel"
+.else
 		.byte	$CA				; ERR=202
 		.byte	"Data lost, channel"
 		.byte	$00
+.endif
 .endif

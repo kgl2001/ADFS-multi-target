@@ -31,9 +31,11 @@ ROMNAMES= 	masIDE \
 		bbcSCSI_ID \
 		masSCSI_ID \
 		masSCSI_HA \
+		masSCSI_SM \
 		bbcADFS_SR \
 		bbcADFS_SRID \
-		bbcADFS_SRHA
+		bbcADFS_SRHA \
+		bbcADFS_SRSM
 
 
 ROMS=$(addsuffix .rom, $(addprefix $(BUILDDIR)/, $(ROMNAMES)))
@@ -52,7 +54,8 @@ VFSIB_ROMS=$(BUILDDIR)/$(VFSIB)LO $(BUILDDIR)/$(VFSIB)HI
 # ADFS split over two sideways banks (src/OVL.asm): one link makes both images,
 # the upper one as build/<name>_hi.rom.  Release names as for VFS.
 ADFSSR_ROMS=$(BUILDDIR)/ADFS130SRL $(BUILDDIR)/ADFS130SRH $(BUILDDIR)/ADFS13SIDL $(BUILDDIR)/ADFS13SIDH \
-	$(BUILDDIR)/ADFS13SHAL $(BUILDDIR)/ADFS13SHAH
+	$(BUILDDIR)/ADFS13SHAL $(BUILDDIR)/ADFS13SHAH \
+	$(BUILDDIR)/ADFS13SSML $(BUILDDIR)/ADFS13SSMH
 
 roms: $(ROMS) $(VFSIB_ROMS) $(ADFSSR_ROMS)
 
@@ -61,6 +64,7 @@ check: roms
 	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SR.dbg
 	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SRID.dbg
 	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SRHA.dbg
+	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SRSM.dbg
 
 $(BUILDDIR)/ADFS130SRL: $(BUILDDIR)/bbcADFS_SR.rom
 	cp $< $@
@@ -74,6 +78,10 @@ $(BUILDDIR)/ADFS13SHAL: $(BUILDDIR)/bbcADFS_SRHA.rom
 	cp $< $@
 $(BUILDDIR)/ADFS13SHAH: $(BUILDDIR)/bbcADFS_SRHA.rom
 	cp $(BUILDDIR)/bbcADFS_SRHA_hi.rom $@
+$(BUILDDIR)/ADFS13SSML: $(BUILDDIR)/bbcADFS_SRSM.rom
+	cp $< $@
+$(BUILDDIR)/ADFS13SSMH: $(BUILDDIR)/bbcADFS_SRSM.rom
+	cp $(BUILDDIR)/bbcADFS_SRSM_hi.rom $@
 
 $(BUILDDIR)/$(VFSIB)LO: $(BUILDDIR)/bbcVFS_Pi1MHz_lo.rom
 	cp $< $@

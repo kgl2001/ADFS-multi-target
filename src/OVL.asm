@@ -131,14 +131,17 @@ L9436:		.byte	"Exec"
 		.byte	<OVL_VERSION
 UpperTitle:	.byte	"ADFS overlays",0		; OVL_Reset checks this title
 UpperTitleLen	= * - UpperTitle
-		.byte	(OVL_VERSION >> 8)+'0', '.', ((OVL_VERSION & $F0) >> 4)+'0', (OVL_VERSION & $0F)+'0'
+UpperVersion:	.byte	(OVL_VERSION >> 8)+'0', '.', ((OVL_VERSION & $F0) >> 4)+'0', (OVL_VERSION & $0F)+'0'
 		.byte	"sr"
-.ifdef SCSI_MULTI_HA
+.ifdef SCSI_MAP
+		.byte	"sm"
+.elseif .def(SCSI_MULTI_HA)
 		.byte	"ha"
 .elseif .def(SCSI_IDS)
 		.byte	"id"
 .endif
 		.byte	0
+UpperVersionLen	= * - UpperVersion
 UpperCopyright:	.byte	"(C)1983 Acorn",0
 UpperService:	rts					; the lower bank does everything
 
@@ -287,12 +290,21 @@ OVL_Reset:	txa
 		bcs	@set
 		ldx	MOS_ROMTYPES,Y			; unplugged (*UNPLUG, or type
 		beq	@set				; cleared): treat as missing
+.ifdef SCSI_MAP					; (room: compare the version strings,
+		lda	#>UpperVersion			; this bank's own and the upper one's)
+		sta	$F7
+		ldx	#UpperVersionLen-1
+@lp:		txa
+		clc
+		adc	#<UpperVersion
+.else
 		lda	#>UpperTitle
 		sta	$F7
 		ldx	#UpperTitleLen-1
 @lp:		txa
 		clc
 		adc	#<UpperTitle
+.endif
 		sta	$F6
 		txa
 		pha
@@ -301,7 +313,11 @@ OVL_Reset:	txa
 		sta	@ch+1
 		pla
 		tax
+.ifdef SCSI_MAP
+		lda	HdrVersion,X
+.else
 		lda	UpperTitleCopy,X
+.endif
 @ch:		cmp	#$00
 		bne	@no
 		dex
@@ -320,9 +336,15 @@ OVL_Reset:	txa
 		tax
 		rts
 
+.ifdef SCSI_MAP
+		.export LA2EA				; *MOUNT's null string: the 0 that
+LA2EA		= HdrVersion + UpperVersionLen - 1	; ends this bank's version string
+		.assert	LA2EA = L8017, error, "version strings differ in length"
+.else
 UpperTitleCopy:	.byte	"ADFS overlays"
 		.export LA2EA
 LA2EA:		.byte	0				; (also *MOUNT's null string, which was in *COMPACT)
+.endif
 
 ;-------------------------------------------------------------------------------
 ; ErrTextUpper - most error messages are kept in the upper bank (ERRUP in

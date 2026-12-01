@@ -39,6 +39,9 @@
 	.ifdef SWRAM_SPLIT
 		.export LA001, starCMD, Serv9, starRUN, L93D5, LB5F0, LB8DA, Serv8, LA091_O
 	.endif
+	.ifdef SCSI_MAP
+		.export HA_LUN, HdrVersion, L8017
+	.endif
 	.ifdef SCSI_IDS
 		.export SCSI_SelectA
 		.import SCSI_ReturnA
@@ -207,6 +210,10 @@ ADFS_REVISION = 1
 .if .def(SWRAM_SPLIT) && .def(SCSI_MULTI_HA)
 HA_ROOM = 1
 .endif
+; SM_ROOM: and with the drive mapping (SCSI_MAP), a little more again
+.if .def(SWRAM_SPLIT) && .def(SCSI_MAP)
+SM_ROOM = 1
+.endif
 .endif
 ;;;;; NOTE: currently the ELK_MINCE_COMPACT forces version 1.30
 
@@ -235,7 +242,7 @@ L8000:		.byte	$00,$00,$00			; No language entry
 		.byte   "Acorn "
 .endif
 		.byte	FSNAMESTR, 0			; ROM Title
-		.byte	(VERSION >> 8)+'0'		; Version string
+HdrVersion:	.byte	(VERSION >> 8)+'0'		; Version string
 .if TARGETOS <=1
 		.byte	'.'
 .endif
@@ -250,7 +257,9 @@ L8000:		.byte	$00,$00,$00			; No language entry
 .ifdef SWRAM_SPLIT
 		.byte	"sr"				; split, workspace in sideways RAM
 .endif
-.ifdef SCSI_MULTI_HA
+.ifdef SCSI_MAP
+		.byte	"sm"				; drive mapping (*SCSIMAP)
+.elseif .def(SCSI_MULTI_HA)
 		.byte	"ha"				; one drive per host adaptor
 .elseif .def(SCSI_IDS)
 		.byte	"id"				; drives at SCSI IDs
@@ -602,10 +611,22 @@ SCSI_SelectA:
 		bcs	@none				; (they'd be floppies)
 .endif
 		and	#$60				; drive 0-3, in b5-b6...
+.ifdef SCSI_MAP
+		lsr	A
+		lsr	A
+		lsr	A
+		lsr	A
+		lsr	A				; ...0-3
+		tay					; (Y survives to @free)
+		lda	HA_MapLun,Y			; its LUN, for the command
+		sta	HA_LUN
+		lda	HA_MapHA,Y			; its adaptor
+.else
 		lsr	A
 		lsr	A
 		lsr	A				; ...times 4
 		ora	#$40				; &FC40, &FC44, &FC48, &FC4C
+.endif
 		jsr	SCSI_UseHA
 .ifndef SWRAM_SPLIT
 		bne	@none				; (running from ROM: see SCSI_UseHA)
@@ -615,8 +636,13 @@ SCSI_SelectA:
 @free:		jsr	SCSI_GetStatus			; Wait until the bus is free
 		and	#$02
 		bne	@free				; leaves A=0
+.ifdef SCSI_MAP
+		lda	HA_MapID,Y			; its SCSI ID, as a bit
+		ldy	#$00				; 256 tries
+.else
 		tay					; Y=0: 256 tries
 		lda	#$01				; ID 0
+.endif
 		HAR	sta, SCSI_DATA			; Target ID on the data bus
 		HAR	sta, SCSI_SELECT		; Assert SEL
 		sec
@@ -672,6 +698,179 @@ SCSI_UseHA:
 .endif
 @rts:		rts
 HA_Cur:		.byte	<SCSI_DATA			; as the HAR instructions are built
+.ifdef SCSI_MAP
+; The drive mapping, set by *SCSIMAP; kept here, in the ROM's own sideways
+; RAM bank, so it survives BREAK (and power-off, if the RAM is battery-backed).
+; As built, as standard ADFS: drive n is LUN n of SCSI ID 0 on &FC40.
+HA_MapHA:	.byte	$40, $40, $40, $40		; adaptor: low byte of &FC40+4n
+HA_MapID:	.byte	$01, $01, $01, $01		; SCSI ID, as a bit: 1 << ID
+HA_MapLun:	.byte	$00, $20, $40, $60		; LUN << 5
+HA_LUN:		.byte	$00				; LUN << 5 of the drive selected last
+
+; *SCSIMAP - show the mapping, or *SCSIMAP <drive> <adaptor> <ID> <LUN>
+; (drive and adaptor 0-3, ID and LUN 0-7) to set one drive's.  Dismounts the
+; drive first, as *DISMOUNT, so its files are closed and nothing about it is
+; remembered from the old mapping.  An error if the bank is write-protected.
+		OVL	"OVL_RUN"
+SM_Num4:	jsr	SM_NumR				; a number 0-3
+SM_Chk4:	cmp	#$04
+		bcs	SM_Bad
+		rts
+SM_NumR:	jsr	SM_Num				; a number 0-7
+		bcs	SM_Bad
+		rts
+SM_Bad:		jsr	GenerateErrorNoSuff
+		.byte	$DC, "Syntax: SCSIMAP (<drv> <adaptor> <ID> <LUN>)", 0
+SM_RO:		jsr	GenerateErrorNoSuff
+		.byte	$C9, "ADFS bank read-only", 0
+; SM_Num - the next number on the command line, skipping spaces: C=0 and A
+; = 0-7 if it's a digit 0-7 (Y moves past it), else C=1.
+SM_Num:		lda	($B4),Y
+		cmp	#' '
+		bne	:+
+		iny
+		bne	SM_Num
+:		sec
+		sbc	#'0'
+		cmp	#$08
+		bcs	:+
+		iny
+:		rts
+starSCSIMAP:	ldy	#$00
+		jsr	SM_Num				; drive?
+		bcc	:+
+		jmp	SM_List				; none: show the mapping
+:		jsr	SM_Chk4
+		pha					; drive
+		jsr	SM_Num4				; adaptor
+		asl	A
+		asl	A
+		ora	#$40
+		pha
+		jsr	SM_NumR				; ID
+		tax
+		lda	#$00
+		sec
+:		rol	A				; 1 << ID
+		dex
+		bpl	:-
+		pha
+		jsr	SM_NumR				; LUN
+		asl	A
+		asl	A
+		asl	A
+		asl	A
+		asl	A
+		pha					; drive, adaptor, ID bit, LUN<<5
+		tsx
+		ldy	$0104,X				; drive
+		lda	HA_MapHA,Y			; can the table be changed?
+		eor	#$FF
+		sta	HA_MapHA,Y
+		cmp	HA_MapHA,Y
+		bne	SM_RO
+		eor	#$FF
+		sta	HA_MapHA,Y			; (as it was)
+		tya
+		asl	A
+		asl	A
+		asl	A
+		asl	A
+		asl	A
+		sta	WKSP_ADFS_26F			; drive*32, as *DISMOUNT
+		jsr	SM_Dismount			; close its files, forget it
+		tsx
+		ldy	$0104,X				; drive
+		lda	$0103,X
+		sta	HA_MapHA,Y
+		lda	$0102,X
+		sta	HA_MapID,Y
+		lda	$0101,X
+		sta	HA_MapLun,Y
+		txa
+		clc
+		adc	#$04
+		tax
+		txs
+		rts
+; SM_Dismount - as *DISMOUNT (starDISMOUNT), for the drive*32 in &26F
+SM_Dismount:	ldx	#$09
+@lp:		lda	WKSP_ADFS_3AC_CH_FLAGS,X	; close its files
+		beq	@nx
+		lda	WKSP_ADFS_3B6,X
+		and	#$E0
+		cmp	WKSP_ADFS_26F
+		bne	@nx
+		clc
+		txa
+		adc	#CHANNEL_RANGE_LO
+		tay
+		lda	#$00
+		jsr	my_OSFIND
+@nx:		dex
+		bpl	@lp
+		lda	WKSP_ADFS_317_CURDRV		; the current drive?
+		cmp	WKSP_ADFS_26F
+		bne	@lib
+		lda	#$FF				; then no current drive
+		sta	WKSP_ADFS_317_CURDRV
+		sta	WKSP_ADFS_316
+		ldx	#$00
+		jsr	LA189
+@lib:		jmp	LA1B9				; previous dir and library
+; Show the mapping: "Drive 0  &FC40  ID 0  LUN 0"
+SM_List:	ldy	#$00
+@lp:		tya
+		pha
+		jsr	L92A8
+		.byte	"Drive", ' '|$80
+		pla
+		pha
+		tay
+		ora	#'0'
+		jsr	OSWRCH
+		jsr	L92A8
+		.byte	"  &F", 'C'|$80
+		pla
+		pha
+		tay
+		lda	HA_MapHA,Y
+		jsr	L9322				; hex
+		jsr	L92A8
+		.byte	"  ID", ' '|$80
+		pla
+		pha
+		tay
+		lda	HA_MapID,Y
+		ldx	#$FF
+:		inx
+		lsr	A
+		bcc	:-
+		txa
+		ora	#'0'
+		jsr	OSWRCH
+		jsr	L92A8
+		.byte	"  LUN", ' '|$80
+		pla
+		pha
+		tay
+		lda	HA_MapLun,Y
+		lsr	A
+		lsr	A
+		lsr	A
+		lsr	A
+		lsr	A
+		ora	#'0'
+		jsr	OSWRCH
+		jsr	OSNEWL
+		pla
+		tay
+		iny
+		cpy	#$04
+		bne	@lp
+		rts
+		OVLEND
+.endif
 .else
 ; SCSI_SelectA - select SCSI ID (b5-b7 of A).  Returns Y=0, X preserved,
 ; C=1 if the device answered, C=0 and A=&25 if it didn't within about 120ms.
@@ -2658,6 +2857,9 @@ L8B81:		lda	WKSP_ADFS_21A_DSKOPSAV_CMD,Y
 		cpy	#$01				; Drive+sector byte?
 		bne	@notdrv
 		and	#$1F				; LUN 0 (the drive is the SCSI ID)
+  .ifdef SCSI_MAP
+		ora	HA_LUN				; ...or the drive's mapped LUN
+  .endif
 @notdrv:
   .endif
 		jsr	SCSI_send_byteA			; Send control block to SCSI
@@ -5100,6 +5302,12 @@ L99CE:
 		tay
 		bne	L99BD
   .endif
+.ifdef SM_ROOM					; (a copy here, and in *CAT's overlay)
+		jsr	OSNEWL
+		jsr	ReloadFSMandDIR_ThenBRK
+		ERRUP	$92, "Aborted"
+		OVLEND
+.else
 .ifdef SWRAM_SPLIT
 		jmp	L99DA				; (as before, if Y were ever 0)
 .endif
@@ -5119,6 +5327,7 @@ L99DA:
 		.byte	$92				; ERR=146
 		.byte	"Aborted"
 		.byte	$00
+.endif
 .endif
 		OVL	"OVL_CAT"
 ;;
@@ -5199,7 +5408,11 @@ L9A36:
 L9A47:		pla
 		pla
 		jmp	L89D8
-.ifdef SWRAM_SPLIT
+.ifdef SM_ROOM
+L99DA_J:	jsr	OSNEWL				; (copy of L99DA)
+		jsr	ReloadFSMandDIR_ThenBRK
+		ERRUP	$92, "Aborted"
+.elseif .def(SWRAM_SPLIT)
 L99DA_J:	jmp	L99DA				; (in the lower bank)
 .endif
 		OVLEND
@@ -5942,7 +6155,7 @@ _lbbc9B57:
 .endif ; TARGETOS
 
 
-.if ((!.def(HD_SCSI_XDFS)) && (!.def(TRIM_REDUNDANT)) && (!.def(HD_SCSI_VFS))) || .def(HD_MMC_HOG) || .def(SWRAM_SPLIT)
+.if ((!.def(HD_SCSI_XDFS)) && (!.def(TRIM_REDUNDANT)) && (!.def(HD_SCSI_VFS))) || .def(HD_MMC_HOG) || (.def(SWRAM_SPLIT) && (!.def(SM_ROOM)))
 		cpx	#$79				; '->' pressed?
 		beq	L9B74				; Yes
 .endif
@@ -7017,7 +7230,9 @@ L9DF6:		jsr	L92A8
 .ifdef SWRAM_SPLIT
 		.byte	"sr"				; split, workspace in sideways RAM
 .endif
-.ifdef SCSI_MULTI_HA
+.ifdef SCSI_MAP
+		.byte	"sm"				; drive mapping (*SCSIMAP)
+.elseif .def(SCSI_MULTI_HA)
 		.byte	"ha"				; one drive per host adaptor
 .elseif .def(SCSI_IDS)
 		.byte	"id"				; drives at SCSI IDs
@@ -7382,6 +7597,10 @@ cmdLE:
 .endif
 	.byte	"RENAME",   >(starRENAME-1)	, <(starRENAME-1)	, $22
 	CMDOVL	OVL_RENAME
+.ifdef SCSI_MAP
+	.byte	"SCSIMAP",  >(starSCSIMAP-1)	, <(starSCSIMAP-1)	, $00
+	CMDOVL	OVL_RUN
+.endif
 	.byte	"TITLE",    >(starTITLE-1)	, <(starTITLE-1)	, $70
 	CMDOVL	OVL_MISC1
 	.byte	"",	    >(starRUN-1)	, <(starRUN-1)

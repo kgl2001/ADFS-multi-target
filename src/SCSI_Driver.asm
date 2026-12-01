@@ -57,6 +57,9 @@ HD_Command:
 		sta	WKSP_ADFS_333_LASTACCDRV
 .ifdef SCSI_IDS
 		and	#$1F				; LUN 0 (the drive is the SCSI ID)
+.ifdef SCSI_MAP
+		ora	HA_LUN				; ...or the drive's mapped LUN
+.endif
 .endif
 		jmp	L814C				; Send rest of command block
 ;;
@@ -287,7 +290,19 @@ L824B:
 ;; Read result from SCSI and return it as a result
 ;; -----------------------------------------------
 SCSI_RequestSense:
-.ifdef SCSI_IDS
+.ifdef SCSI_MAP
+		lda	WKSP_ADFS_333_LASTACCDRV	; Select the drive (and its LUN)
+		jsr	SCSI_StartCommand		; Set SCSI to command mode, returns Y=0
+		lda	#$03
+		tax
+		tay
+		jsr	SCSI_send_byteA			; Send &03 to SCSI
+		lda	HA_LUN
+		jsr	SCSI_send_byteA			; Send LUN to SCSI
+L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+		dey
+		bpl	L826F				; Send 4 zeros: sends &03 ll &00 &00 &00 &00
+.elseif .def(SCSI_IDS)
 		lda	WKSP_ADFS_333_LASTACCDRV	; Select the drive's SCSI ID
 		jsr	SCSI_StartCommand		; Set SCSI to command mode, returns Y=0
 		lda	#$03

@@ -1,0 +1,26 @@
+.ifndef __CONFIG_INC__
+__CONFIG_INC__:
+
+; Build file for BBC ADFS with SCSI drivers, split over two sideways banks so
+; that it doesn't raise PAGE, with a drive mapping set by *SCSIMAP
+; --------------------------------------------------------------------------
+; ADFS 1.30srsm (floppy + SCSI) for a Model B with sideways RAM.  Each hard
+; drive 0-3 can be any host adaptor (&FC40, &FC44, &FC48, &FC4C), SCSI ID
+; (0-7) and LUN (0-7), set with *SCSIMAP and kept in the ROM's own sideways
+; RAM bank.  As built, as standard ADFS: drive n is LUN n of SCSI ID 0 on
+; &FC40.  Runs from sideways RAM (see HAR in hardware.inc).
+; Two images, made by one link (see src/OVL.asm):
+;   bbcADFS_SRSM.rom    (ADFS13SSML) - bank x, write-enabled sideways RAM
+;   bbcADFS_SRSM_hi.rom (ADFS13SSMH) - bank x+1, RAM or ROM
+
+TARGETOS		:=	1		; 1=BBC B (also B+)
+FLOPPY		:=	1		; Floppy drivers
+HD_SCSI		:=	1		; SCSI drivers
+TRIM_REDUNDANT	:=	1
+TRIM_PADDING	:=	1
+SWRAM_SPLIT	:=	1		; see src/OVL.asm
+SCSI_IDS	:=	1		; select by ID, with a timeout
+SCSI_MULTI_HA	:=	1		; up to four host adaptors
+SCSI_MAP	:=	1		; ...and the *SCSIMAP drive mapping
+
+.endif

@@ -109,6 +109,7 @@ digits (&30, &50).
 | sr      | split over two sideways banks, workspace in sideways RAM; doesn't raise PAGE
 | id      | hard drives at SCSI IDs 0-3, LUN 0, rather than LUNs 0-3 of SCSI ID 0
 | ha      | one hard drive per SCSI host adaptor (&FC40, &FC44, &FC48, &FC4C), at ID 0, LUN 0
+| sm      | each hard drive mapped to any adaptor, SCSI ID and LUN with *SCSIMAP
 
 *HELP adds a revision, as in JGH's "1.33r23": the number and letters say what the ROM is,
 and the revision which release of it, e.g. "Advanced DFS 1.30srid r1". All four builds
@@ -123,6 +124,8 @@ tag the release in git.
 | bbcADFS_SRID | 1.30srid     | 1.30srid r1    | &30
 | bbcADFS_SRHA | 1.30srha     | 1.30srha r1    | &30
 | masSCSI_HA   | 150ha        | 1.50ha r1      | &50
+| bbcADFS_SRSM | 1.30srsm     | 1.30srsm r1    | &30
+| masSCSI_SM   | 150sm        | 1.50sm r1      | &50
 
 These four builds also set up the extended vectors differently. The original code
 writes the ROM number into every byte of its table that is &FF, so a filing system
@@ -163,10 +166,18 @@ of each:
 | x+1   | bbcADFS_SRID_hi.rom           | ADFS13SIDH    |
 | x     | bbcADFS_SRHA.rom              | ADFS13SHAL    | as above, one drive per host adaptor
 | x+1   | bbcADFS_SRHA_hi.rom           | ADFS13SHAH    |
+| x     | bbcADFS_SRSM.rom              | ADFS13SSML    | as above, drive mapping (*SCSIMAP)
+| x+1   | bbcADFS_SRSM_hi.rom           | ADFS13SSMH    |
 
 - Bank x (0-14) must be write-enabled sideways RAM; if it isn't, ADFS switches itself off.
   Bank x+1 can be RAM or ROM. Nothing in it is IntegraB-specific, though so far it has
   only been tested on an IntegraB.
+- Battery-backed sideways RAM (IntegraB, IFEL boards) keeps ADFS, and *SCSIMAP settings,
+  over power-off. A 32K FRAM (e.g. FM18W08, which has the 62256 static RAM pinout) does the
+  same without a battery, and holds both banks x and x+1: fit it as a 32K RAM, with the
+  same socket mods (R/W and the upper address lines). FRAM is fast enough for a sideways
+  slot, but reads wear it as well as writes, so use a current part rated for around 10^14
+  cycles rather than an old low-endurance one.
 - Unlike the split VFS, the halves don't call each other: almost all ADFS code uses the
   workspace, which the upper bank can't see. Instead, the filing system calls (OSFILE,
   OSFIND, OSARGS, OSBGET/OSBPUT), the disc drivers and the service calls stay in bank x,
@@ -226,6 +237,35 @@ keeps its workspace in its own RAM, so it doesn't need splitting, but to make ro
 has no floppy drivers: drives 4-7 give 'Not found'. Load it into sideways RAM (banks
 4-7); run from ROM it can't change its adaptor addresses, so only drive 0 (&FC40) works.
 
+## ADFS 1.30srsm / 150sm - drive mapping with *SCSIMAP
+
+bbcADFS_SRSM (Model B, split, as 1.30srha) and masSCSI_SM (Master, single ROM, no floppy,
+as 150ha) let each hard drive 0-3 be any host adaptor (&FC40, &FC44, &FC48, &FC4C), SCSI
+ID (0-7) and LUN (0-7):
+
+    *SCSIMAP                    show the mapping
+    *SCSIMAP <drv> <adaptor> <ID> <LUN>
+    *SCSIMAP 2 0 0 1            drive 2 = LUN 1 of SCSI ID 0 on the adaptor at &FC40
+
+As built, drive n is LUN n of SCSI ID 0 on &FC40, as in standard ADFS, so with no
+*SCSIMAP it works like 1.30 (or 1.50) with an ACB-4000 type controller or BeebSCSI.
+With the mapping, one build covers the original LUN layout, drives at SCSI IDs, two
+controllers with two LUNs each, one drive per adaptor, or any mix.
+
+- The mapping is kept in the ROM's own sideways RAM bank, so it survives BREAK, and
+  power-off too where that RAM is battery-backed (IntegraB, IFEL boards). Otherwise set it
+  in !BOOT, or *SRSAVE the configured bank.
+- *SCSIMAP dismounts the drive first, as *DISMOUNT does: its files are closed (with the
+  old mapping) and, if it was the current drive, it's forgotten. If the bank is
+  write-protected, *SCSIMAP gives 'ADFS bank read-only' and changes nothing. (The split
+  Model B build can't run with its bank write-protected anyway: its workspace is there.)
+- The drive's LUN goes in each command and in Request Sense; selection uses the mapped
+  ID, with the same 'Not found' handling as 1.30srha.
+- The Model B build makes room by also moving the 'Data lost' message to bank x+1, keeping
+  a copy of the 'Aborted' error in each overlay that uses it, checking for bank x+1 by
+  comparing version strings (so the two halves must also be the same version), and
+  leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work).
+
 # Tools required
 
 [BeebAsm](https://github.com/stardot/beebasm)
@@ -248,5 +288,3 @@ perl 5.0 - for extracting symbols
 - Master MMC series of suspect nops replacing dead code?
 - Floppy NMI code might be simplified
 - Electron floppy NMI code contains a large glob or raw disassembly
-
-
