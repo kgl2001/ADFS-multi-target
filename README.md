@@ -162,6 +162,12 @@ of each:
 - Bank x (0-14) must be write-enabled sideways RAM; if it isn't, ADFS switches itself off.
   Bank x+1 can be RAM or ROM. Nothing in it is IntegraB-specific, though so far it has
   only been tested on an IntegraB.
+- Battery-backed sideways RAM (IntegraB, IFEL boards) keeps ADFS over power-off. A 32K
+  FRAM (e.g. FM18W08, which has the 62256 static RAM pinout) does the same without a
+  battery, and holds both banks x and x+1: fit it as a 32K RAM, with the same socket mods
+  (R/W and the upper address lines). FRAM is fast enough for a sideways slot, but reads
+  wear it as well as writes, so use a current part rated for around 10^14 cycles rather
+  than an old low-endurance one.
 - Unlike the split VFS, the halves don't call each other: almost all ADFS code uses the
   workspace, which the upper bank can't see. Instead, the filing system calls (OSFILE,
   OSFIND, OSARGS, OSBGET/OSBPUT), the disc drivers and the service calls stay in bank x,
