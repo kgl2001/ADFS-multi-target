@@ -4,12 +4,11 @@ __CONFIG_INC__:
 ; Build file for BBC ADFS with SCSI drivers, split over two sideways banks so
 ; that it doesn't raise PAGE
 ; --------------------------------------------------------------------------
-; ADFS 1.38 (floppy + SCSI, drives at SCSI IDs 0-3 - see bbcSCSI_ID.inc) for a
-; Model B with sideways RAM (not IntegraB-specific).
+; ADFS 1.30sr (floppy + SCSI) for a Model B with sideways RAM (not IntegraB-specific).
 ; Two images, made by one link (see src/OVL.asm):
-;   bbcADFS_ID_IB.rom    (ADFS138IBL) - the filing system and all its
+;   bbcADFS_SR.rom    (ADFS130SRL) - the filing system and all its
 ;                     workspace; sideways RAM bank x, write-enabled
-;   bbcADFS_ID_IB_hi.rom (ADFS138IBH) - the less used parts (most *commands,
+;   bbcADFS_SR_hi.rom (ADFS130SRH) - the less used parts (most *commands,
 ;                     OSGBPB, *RUN, *CAT/*EX/*INFO, *HELP, OSWORD &70-&73);
 ;                     bank x+1, RAM or ROM
 ; Each of those parts is copied into an area at the top of the lower bank's
@@ -21,6 +20,5 @@ HD_SCSI		:=	1		; SCSI drivers
 TRIM_REDUNDANT	:=	1
 TRIM_PADDING	:=	1
 SWRAM_SPLIT	:=	1		; see src/OVL.asm
-SCSI_IDS	:=	1		; drives 0-3 = SCSI IDs 0-3, LUN 0
 
 .endif

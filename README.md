@@ -94,45 +94,74 @@ OSMODE 1.
 See src/configs/bbcVFS_Pi1MHz_lo.inc for why this is built from the Master code, and how
 that is adapted for the Model B.
 
-## SCSI drives at SCSI IDs - ADFS 1.38 (BBC) and 1.58 (Master)
+## Version numbers of the new builds
+
+The two digits after the point can't express these variants without clashing with
+other people's builds: in the scheme described in src/adfs.asm (and JGH's version of it),
+bit 3 of the last digit is used by Dave Hitchens' ADFS with its device drivers in a
+parallel ROM, and all four driver codes are taken (SCSI, IDE, SCSI2 and MMC). So these
+builds keep the base version (1.30, or 150 on the Master) and are marked by letters after
+it, in the version text only. The binary version at &8008 stays the BCD of the last two
+digits (&30, &50).
+
+| Letters | Meaning
+|---------|------------------------------------------------------------------------------
+| sr      | split over two sideways banks, workspace in sideways RAM; doesn't raise PAGE
+| id      | hard drives at SCSI IDs 0-3, LUN 0, rather than LUNs 0-3 of SCSI ID 0
+
+*HELP adds a revision, as in JGH's "1.33r23": the number and letters say what the ROM is,
+and the revision which release of it, e.g. "Advanced DFS 1.30srid r1". All four builds
+share one revision number (ADFS_REVISION in src/adfs.asm); raise it for each release, and
+tag the release in git.
+
+| Build        | Version text | *HELP          | &8008
+|--------------|--------------|----------------|------
+| bbcSCSI_ID   | 1.30id       | 1.30id r1      | &30
+| masSCSI_ID   | 150id        | 1.50id r1      | &50
+| bbcADFS_SR   | 1.30sr       | 1.30sr r1      | &30
+| bbcADFS_SRID | 1.30srid     | 1.30srid r1    | &30
+
+These four builds also set up the extended vectors differently. The original code
+writes the ROM number into every byte of its table that is &FF, so a filing system
+routine whose address had an &FF byte (e.g. &A5FF) got a wrong vector; that happened to
+OSGBPB while these builds were being made. The table now holds just the addresses.
+
+## SCSI drives at SCSI IDs - ADFS 1.30id (BBC) and 150id (Master)
 
 bbcSCSI_ID and masSCSI_ID are ADFS 1.30 and 1.50 with hard drive n at SCSI ID n, LUN 0,
 instead of LUN n of an ACB-4000 type controller at SCSI ID 0. This is for SCSI drives that
 have their own controller, and for SCSI2SD, BlueSCSI and the like. It's the SCSI_IDS
-option in the SCSI driver. The version number follows the bit layout of the last digit
-described in src/adfs.asm (bit 0 preserve context, bits 1-2 the drivers); bit 3, unused
-until now, marks the SCSI ID builds (1.38, 1.58). With the floppy drivers, hard drives
-are 0-3, at SCSI IDs 0-3.
+option in the SCSI driver. With the floppy drivers, hard drives are 0-3, at SCSI IDs 0-3.
 
 - Selecting an ID with nothing there times out after about 120ms, and the access fails
   with 'Not found' (error &25, as the ACB-4000 gives for a missing LUN). It's tried twice,
   not 16 times like other errors, so a missing drive costs under half a second (43cs
-  measured for *MOUNT). *BYE parks
-  drives 3 to 0 once each.
+  measured for *MOUNT). *BYE parks drives 3 to 0 once each.
 - The LUN bits are cleared in every command (CDB byte 1), and Request Sense is sent to the
   failing drive's ID.
 - To make room, these builds also leave out some padding, an unreachable floppy routine and
   the hidden "and Hugo." text (TRIM_PADDING), and TRIM_REDUNDANT's redundant code. That
   includes the check for the cursor right key at BREAK in bbcSCSI_ID: A+BREAK and F+BREAK
-  still work.
+  still work. On the Master the SCSI selection code is at the end of the ROM, to keep the
+  *HELP strings within one page.
 
-## ADFS 1.30ib / 1.38ib - ADFS that doesn't raise PAGE, for a Model B with sideways RAM
+## ADFS 1.30sr / 1.30srid - ADFS that doesn't raise PAGE, for a Model B with sideways RAM
 
-bbcADFS_IB is ADFS 1.30 (floppy and SCSI) split over two sideways banks so that it keeps
-all its workspace in sideways RAM, and PAGE stays at &E00. bbcADFS_ID_IB is the same with
-SCSI_IDS (1.38). One link makes both images of each:
+bbcADFS_SR is ADFS 1.30 (floppy and SCSI) split over two sideways banks so that it keeps
+all its workspace in sideways RAM, and PAGE stays at &E00. Other filing systems still
+raise PAGE as usual. bbcADFS_SRID is the same with SCSI_IDS. One link makes both images
+of each:
 
 | Bank  | File                          | Release name  | Contents
 |-------|-------------------------------|---------------|-----------------------------------
-| x     | bbcADFS_IB.rom                | ADFS130IBL    | the filing system and its workspace
-| x+1   | bbcADFS_IB_hi.rom             | ADFS130IBH    | overlays
-| x     | bbcADFS_ID_IB.rom             | ADFS138IBL    | as above, SCSI IDs
-| x+1   | bbcADFS_ID_IB_hi.rom          | ADFS138IBH    |
+| x     | bbcADFS_SR.rom                | ADFS130SRL    | the filing system and its workspace
+| x+1   | bbcADFS_SR_hi.rom             | ADFS130SRH    | overlays
+| x     | bbcADFS_SRID.rom              | ADFS13SIDL    | as above, SCSI IDs
+| x+1   | bbcADFS_SRID_hi.rom           | ADFS13SIDH    |
 
 - Bank x (0-14) must be write-enabled sideways RAM; if it isn't, ADFS switches itself off.
   Bank x+1 can be RAM or ROM. Nothing in it is IntegraB-specific, though so far it has
-  only been tested on an IntegraB. "ib" is added to the version text only; the version
-  byte in the ROM header is the same as the single-ROM build's (&30, &38).
+  only been tested on an IntegraB.
 - Unlike the split VFS, the halves don't call each other: almost all ADFS code uses the
   workspace, which the upper bank can't see. Instead, the filing system calls (OSFILE,
   OSFIND, OSARGS, OSBGET/OSBPUT), the disc drivers and the service calls stay in bank x,

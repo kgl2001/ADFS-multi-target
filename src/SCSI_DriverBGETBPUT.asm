@@ -16,10 +16,7 @@ HD_CommandBGETBPUTsector:
 .ifdef SCSI_IDS
 		lda	WKSP_ADFS_203,X			; Drive+sector b16-b20
 		jsr	SCSI_SelectA			; Select the drive's SCSI ID
-		bcs	@sel
-		lda	#$25				; No device at that ID: 'Not found'
-		jmp	GenerateError
-@sel:
+		bcc	LAB5BJmpGenerateError		; No device there: A=&25, 'Not found'
 .else
 		jsr	SCSI_StartCommand2		; Set SCSI to command mode
 .endif

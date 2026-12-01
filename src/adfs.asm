@@ -42,6 +42,7 @@
 	.ifdef SCSI_IDS
 		.export SCSI_SelectA
 		.import SCSI_ReturnA
+		.export LAB5BJmpGenerateError
 	.else
 		.export SCSI_StartCommand2
 	.endif
@@ -172,7 +173,7 @@ FSNAMELEN=4
 .ifdef ELK_MINCE_COMPACT
 VERSION=$130
 .else
-VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) * 2 + (.def(HD_MMC_JGH) | .def(HD_MMC_HOG)) * 6  + .def(HD_SCSI2) * 4 + .def(SCSI_IDS) * 8
+VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) * 2 + (.def(HD_MMC_JGH) | .def(HD_MMC_HOG)) * 6  + .def(HD_SCSI2) * 4
 ; Version number x.yz
 ;		  1.0z = Electron
 ;		  1.3z = BBC B/B+
@@ -181,9 +182,24 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;		 |||+---preserve context on break and various bugfixes
 ;		 |00----SCSI drivers
 ;		 |01----IDE drivers
-;		 |10----reserved
+;		 |10----SCSI2 (Dossytronics board; 'reserved' in JGH's list)
 ;		 |11----User port MMC drivers
-;		 +------SCSI drives at SCSI IDs, not LUNs (SCSI_IDS)
+;		 +------(device drivers in parallel ROM, workspace at &B000:
+;			 Dave Hitchens' builds, not built here)
+;
+; Variants built here that the number can't express are marked by letters
+; after it, in the version text only (the binary version at &8008 is the
+; BCD of the last two digits, as above):
+;	  sr = split over two sideways banks, workspace in sideways RAM
+;	       (SWRAM_SPLIT); doesn't raise PAGE
+;	  id = hard drives at SCSI IDs 0-3, LUN 0, not LUNs 0-3 of ID 0
+;	       (SCSI_IDS)
+; and their *HELP text adds a revision, " rN" (ADFS_REVISION), as in JGH's
+; "1.33r23": the number and letters say what the ROM is, the revision which
+; release of it.  E.g. "1.30srid", *HELP "Advanced DFS 1.30srid r1".
+.if .def(SWRAM_SPLIT) || .def(SCSI_IDS)
+ADFS_REVISION = 1
+.endif
 .endif
 ;;;;; NOTE: currently the ELK_MINCE_COMPACT forces version 1.30
 
@@ -221,8 +237,14 @@ L8000:		.byte	$00,$00,$00			; No language entry
 .ifdef ELK_MINCE_COMPACT
 		.byte	'E'
 .endif
-.if .def(VFS_MODELB) || .def(SWRAM_SPLIT)
-		.byte	"ib"				; Model B sideways RAM build (VFS: IntegraB)
+.ifdef VFS_MODELB
+		.byte	"ib"				; Model B + IntegraB build
+.endif
+.ifdef SWRAM_SPLIT
+		.byte	"sr"				; split, workspace in sideways RAM
+.endif
+.ifdef SCSI_IDS
+		.byte	"id"				; drives at SCSI IDs
 .endif
 L8017:		.byte	$00				; Copyright string
 .ifdef AUTOHAZEL
@@ -530,6 +552,10 @@ starMOUNTck:
 .endif
 
 .ifdef SCSI_IDS
+  .if TARGETOS > 1
+		.pushseg				; Master: at the end of the ROM, so the
+		.segment "rom_main_10"			; help strings (L9FB1) stay in one page
+  .endif
 ; Set SCSI to command mode - one device per SCSI ID
 ; -------------------------------------------------
 ; Hard drive n is the device at SCSI ID n, LUN 0, rather than LUN n of the
@@ -542,22 +568,26 @@ starMOUNTck:
 ; drive', reported as 'Not found'), which is what the ACB-4000 returns for a
 ; LUN with no drive.  Its callers (HD_Command, the partial sector read and
 ; Request Sense) haven't claimed the Tube or sent anything at that point.
+; It also clears the retry count, so the retry loops (CommandExec and the
+; partial sector read) give a missing drive just one more try, not 16.
 SCSI_StartCommand:
 		jsr	SCSI_SelectA
 		bcs	SCSI_SelectRts			; Selected
-		pla					; No device at that ID
+		tax					; No device at that ID: A=&25
 		pla
-		lda	#$25
+		pla
+		sty	ZP_ADFS_RETRY_CTDN		; (Y=0) one more try at most
+		txa					; (SCSI_ReturnA restores X, Y)
 		jmp	SCSI_ReturnA
 
 ; SCSI_SelectA - select SCSI ID (b5-b7 of A).  Returns Y=0, X preserved,
-; C=1 if the device answered, C=0 if it didn't within about 120ms.
+; C=1 if the device answered, C=0 and A=&25 if it didn't within about 120ms.
 SCSI_SelectA:
-		and	#$E0				; Drive number in b5-b7
-		asl	A
-		rol	A
-		rol	A
-		rol	A				; ...now in b0-b2
+		lsr	A				; Drive number in b5-b7...
+		lsr	A
+		lsr	A
+		lsr	A
+		lsr	A				; ...now in b0-b2
 		tay
 @free:		jsr	SCSI_GetStatus			; Wait until the bus is free
 		and	#$02
@@ -577,9 +607,13 @@ SCSI_SelectA:
 		dey
 		bne	@wait
 		sty	SCSI_DATA			; Timed out: take the ID off the bus
+		lda	#$25				; 'Not found'
 		clc
 @ok:		ldy	#$00
 SCSI_SelectRts:	rts
+  .if TARGETOS > 1
+		.popseg
+  .endif
 .endif
 
 .if .def(HD_SCSI) && (!.def(SCSI_IDS))
@@ -712,10 +746,6 @@ L80C8:		bit	ZP_MOS_ESCFLAG			; Escape pressed?
 		bne	L80C8				; Loop 25 times with Y
 ;;
 L80D7:
-.ifdef SCSI_IDS
-		cmp	#$25				; No device at that SCSI ID?
-		beq	CommandExecSkStartExec		; Just one more try
-.endif
 		cmp	#$40				; Result=Write protected?
 		beq	CommandExecSkStartExec		; Abort immediately
 		dec	ZP_ADFS_RETRY_CTDN		; Dec number of retries
@@ -5928,6 +5958,26 @@ L9BA9:		lda	L9CB6,Y
 		jsr	OSBYTEYFFX00			; Find extended vector table
 		stx	$B4
 		sty	$B5
+.if .def(SWRAM_SPLIT) || .def(SCSI_IDS)
+; The original loop below writes the ROM number wherever the table has &FF,
+; so a routine at &xxFF (or &FFxx) got a wrong vector - which happened to
+; OSGBPB in one of these builds.  Here the table is just the addresses, and
+; every third byte is the ROM number.  (One byte shorter, too.)
+		ldy	#$2F
+		ldx	#$0C
+L9BBF:		lda	ZP_MOS_CURROM			; Initialise extended vectors
+		sta	($B4),Y				; ROM number
+		dey
+		lda	tblExtVec+1,X
+		sta	($B4),Y				; address high
+		dey
+		lda	tblExtVec,X
+		sta	($B4),Y				; address low
+		dey
+		dex
+		dex
+		bpl	L9BBF
+.else
 		ldy	#$2F
 		ldx	#$14
 L9BBF:		lda	tblExtVec,X			; Initialise extended vectors
@@ -5938,6 +5988,7 @@ L9BC8:		sta	($B4),Y
 		dey
 		dex
 		bpl	L9BBF
+.endif
 		lda	#OSBYTE_8F_ISSUE_SERV
 		ldx	#SERVICE_0F_FS_VECS_CHANGED
 		ldy	#$FF
@@ -6233,6 +6284,10 @@ L9CB6:		.word	EXTVEC_ENTER_FILEV
 ;;
 ;; Extended Vector Table
 ;; =====================
+.if .def(SWRAM_SPLIT) || .def(SCSI_IDS)		; (no ROM number bytes: see L9BBF)
+tblExtVec:		.word	my_OSFILE, my_OSARGS, my_OSBGET, my_OSBPUT
+		.word	my_OSGBPB, my_OSFIND, my_FSCV
+.else
 tblExtVec:		.word	my_OSFILE
 		.byte 	$FF				; OSFILE
 		.word	my_OSARGS
@@ -6247,6 +6302,7 @@ tblExtVec:		.word	my_OSFILE
 		.byte	$FF				; OSFIND
 		.word	my_FSCV
 		.byte	$FF				; FSCV
+.endif
 
 .if TARGETOS > 1 || .def(AUTOHAZEL)
 
@@ -6831,7 +6887,13 @@ L9DF6:		jsr	L92A8
 		.byte	((VERSION & $F0) >> 4)+'0'
 		.byte	(VERSION & $0F)+'0'
 .ifdef SWRAM_SPLIT
-		.byte	"ib"				; split sideways RAM build
+		.byte	"sr"				; split, workspace in sideways RAM
+.endif
+.ifdef SCSI_IDS
+		.byte	"id"				; drives at SCSI IDs
+.endif
+.ifdef ADFS_REVISION
+		.byte	.sprintf(" r%d", ADFS_REVISION)
 .endif
 		.byte	$8D
 .endif

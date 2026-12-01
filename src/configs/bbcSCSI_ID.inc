@@ -7,7 +7,7 @@ __CONFIG_INC__:
 ; instead of LUN n of an ACB-4000 type controller at SCSI ID 0.  This is for
 ; SCSI drives with their own controller (or SCSI2SD/BlueSCSI and the like).
 ; Selecting an ID with nothing there gives 'Not found' after about 1/4 s.
-; Version 1.38: bit 3 of the version digit marks the SCSI ID build.
+; Version 1.30id: the "id" suffix marks the SCSI ID build (see VERSION in adfs.asm).
 
 TARGETOS		:=	1		; 1=BBC B (also B+)
 FLOPPY		:=	1		; Floppy drivers

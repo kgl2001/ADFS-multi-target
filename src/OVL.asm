@@ -61,7 +61,7 @@
 OVL_AREA	= __OVLAREA_START__
 OSRDRM		= $FFB9				; read byte from ROM Y at (&F6)
 MOS_ROMTYPES	= $02A1				; MOS ROM type table, 0 = no ROM
-OVL_VERSION	= VERBASE + .def(SCSI_IDS) * 8	; as VERSION in adfs.asm
+OVL_VERSION	= VERBASE			; as VERSION in adfs.asm
 
 .macro OVLINFO seg
 		.import .ident(.concat("__", seg, "_LOAD__"))
@@ -132,7 +132,11 @@ L9436:		.byte	"Exec"
 UpperTitle:	.byte	"ADFS overlays",0		; OVL_Reset checks this title
 UpperTitleLen	= * - UpperTitle
 		.byte	(OVL_VERSION >> 8)+'0', '.', ((OVL_VERSION & $F0) >> 4)+'0', (OVL_VERSION & $0F)+'0'
-		.byte	"ib",0
+		.byte	"sr"
+.ifdef SCSI_IDS
+		.byte	"id"
+.endif
+		.byte	0
 UpperCopyright:	.byte	"(C)1983 Acorn",0
 UpperService:	rts					; the lower bank does everything
 
