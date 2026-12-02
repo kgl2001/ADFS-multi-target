@@ -6,10 +6,11 @@ __WORKSPACE_INC__:
 .if .def(SWRAM_SPLIT)
 ; ADFS split over two sideways banks (see OVL.asm): all the workspace is in the
 ; lower bank, which must be RAM.  Static workspace &B100-&BEFF (the Model B's
-; &E00-&1BFF), private page &BF00.  &0DF0+bank holds &3F: below &40, so the
-; ROM counts as enabled, and GetWkspAddr_BA sets b7 to make it &BF.
+; &E00-&1BFF), private page &BF00.  &0DF0+bank holds &BF, the private page:
+; &80-&BF means workspace hidden in sideways ROM space, so the ROM doesn't
+; raise PAGE.  (The service entry counts &80-&FF as enabled, as &00-&3F.)
 WKSP_BASE			= $B100
-SWR_PRIV_DF0			= $3F
+SWR_PRIV_DF0			= $BF
 .elseif .def(VFS_MODELB)
 ; Split VFS on a Model B (see VFS_Far.asm): each half keeps its workspace in
 ; its own sideways RAM bank.  Lower half (bank x): private page &B000,

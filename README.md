@@ -97,12 +97,17 @@ that is adapted for the Model B.
 ## Version numbers of the new builds
 
 The two digits after the point can't express these variants without clashing with
-other people's builds: in the scheme described in src/adfs.asm (and JGH's version of it),
-bit 3 of the last digit is used by Dave Hitchens' ADFS with its device drivers in a
-parallel ROM, and all four driver codes are taken (SCSI, IDE, SCSI2 and MMC). So these
-builds keep the base version (1.30, or 150 on the Master) and are marked by letters after
-it, in the version text only. The binary version at &8008 stays the BCD of the last two
-digits (&30, &50).
+other people's builds. In the scheme described in src/adfs.asm (after JGH), the last
+digit's top three bits are the driver type, as a number: 000 SCSI, 001 IDE, 010
+Dossytronics SCSI2, 011 MMC, 100 drivers in a parallel ROM (Dave Hitchens' builds); 101-111
+would make the digit 10-15, so can't be used. So these builds keep the base version (1.30,
+or 150 on the Master) and are marked by letters after it, in the version text only. The
+binary version at &8008 stays the BCD of the last two digits (&30, &50). The text form is
+X.YZ(comments)(space)(rN).
+
+Whether ADFS raises PAGE is shown by its workspace byte ?(&DF0+ROM): &00-&3F workspace in
+main memory, &40-&7F disabled, &80-&BF hidden in sideways ROM space, &C0-&FF Hazel. The
+split builds (sr) hold &BF there: their private page, &BF00 in their own bank.
 
 | Letters | Meaning
 |---------|------------------------------------------------------------------------------
@@ -111,18 +116,23 @@ digits (&30, &50).
 | ha      | one hard drive per SCSI host adaptor (&FC40, &FC44, &FC48, &FC4C), at ID 0, LUN 0
 
 *HELP adds a revision, as in JGH's "1.33r23": the number and letters say what the ROM is,
-and the revision which release of it, e.g. "Advanced DFS 1.30srid r1". All four builds
+and the revision which release of it, e.g. "Advanced DFS 1.30srid r2". All the builds
 share one revision number (ADFS_REVISION in src/adfs.asm); raise it for each release, and
 tag the release in git.
 
+- r1: first release.
+- r2: split builds hold &BF in ?(&DF0+ROM), not &3F (which claimed workspace at &3F00 in
+  main memory); this also fixes *COMPACT <SP> <LP> giving 'Bad compact' for start pages
+  below &40. The single-ROM builds only change their revision text.
+
 | Build        | Version text | *HELP          | &8008
 |--------------|--------------|----------------|------
-| bbcSCSI_ID   | 1.30id       | 1.30id r1      | &30
-| masSCSI_ID   | 150id        | 1.50id r1      | &50
-| bbcADFS_SR   | 1.30sr       | 1.30sr r1      | &30
-| bbcADFS_SRID | 1.30srid     | 1.30srid r1    | &30
-| bbcADFS_SRHA | 1.30srha     | 1.30srha r1    | &30
-| masSCSI_HA   | 150ha        | 1.50ha r1      | &50
+| bbcSCSI_ID   | 1.30id       | 1.30id r2      | &30
+| masSCSI_ID   | 150id        | 1.50id r2      | &50
+| bbcADFS_SR   | 1.30sr       | 1.30sr r2      | &30
+| bbcADFS_SRID | 1.30srid     | 1.30srid r2    | &30
+| bbcADFS_SRHA | 1.30srha     | 1.30srha r2    | &30
+| masSCSI_HA   | 150ha        | 1.50ha r2      | &50
 
 These four builds also set up the extended vectors differently. The original code
 writes the ROM number into every byte of its table that is &FF, so a filing system
