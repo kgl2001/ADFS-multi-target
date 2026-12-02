@@ -10,7 +10,8 @@ __WORKSPACE_INC__:
 ; x+1): text buffer &BC00, private pages &BD00-&BFFF.
 WKSP_BASE			= $B100
 VFS_LOWER_PRIV_PAGE		= $B0
-VFS_LOWER_DF0			= VFS_LOWER_PRIV_PAGE | $40	; &F0: flag bits "enabled"
+VFS_LOWER_DF0			= VFS_LOWER_PRIV_PAGE	; &B0: &80-&BF, workspace in
+						; sideways ROM space (see Serv entry)
 VFS_UPPER_DF0			= $BC		; upper uses DF0+1..+3 as pages
 .elseif TARGETOS > 1 || .def(AUTOHAZEL)
 WKSP_BASE			= $C000

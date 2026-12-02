@@ -94,6 +94,13 @@ OSMODE 1.
 See src/configs/bbcVFS_Pi1MHz_lo.inc for why this is built from the Master code, and how
 that is adapted for the Model B.
 
+*HELP shows a revision after the version, e.g. "Videodisc FS 2.02ib r2":
+- r1: first release.
+- r2: the lower half holds &B0 in its workspace byte ?(&DF0+ROM) - its private page, in
+  its own bank (&80-&BF: workspace in sideways ROM space, so PAGE isn't raised) - instead
+  of &F0, which means workspace in Hazel, which a Model B doesn't have. The upper half
+  already held &BC.
+
 # Tools required
 
 [BeebAsm](https://github.com/stardot/beebasm)
