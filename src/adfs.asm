@@ -38,9 +38,10 @@
 		.export SCSI_SendCMDByte
 	.ifdef SWRAM_SPLIT
 		.export LA001, starCMD, Serv9, starRUN, L93D5, LB5F0, LB8DA, Serv8, LA091_O
+		.export HdrVersion
 	.endif
 	.ifdef SCSI_MAP
-		.export HA_LUN, HdrVersion, L8017
+		.export HA_LUN, L8017
 	.endif
 	.ifdef SCSI_IDS
 		.export SCSI_SelectA
@@ -217,7 +218,13 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;   r2 - split builds: workspace byte &BF (not &3F), so ?(&DF0+ROM) shows the
 ;        workspace in sideways ROM space; fixes *COMPACT <SP> <LP> giving
 ;        'Bad compact' for start pages below &40
-.if .def(SWRAM_SPLIT) || .def(SCSI_IDS)
+;   r3 - split builds only: the upper half restores an empty lower half at
+;        reset (SELF_LOAD), and the two halves can be in any banks (the
+;        upper half tells the lower where it is).  r2 and r3 halves don't
+;        mix (src/OVL.asm).  A build's revision only goes up when it changes.
+.if .def(SWRAM_SPLIT)
+ADFS_REVISION = 3
+.elseif .def(SCSI_IDS)
 ADFS_REVISION = 2
 .endif
 ; HA_ROOM: the split multi-adaptor build, which moves a little more into its

@@ -10,9 +10,9 @@ __CONFIG_INC__:
 ; chosen by patching the code's adaptor addresses (HAR in hardware.inc), so
 ; this build has to run from sideways RAM.
 ; Two images, made by one link (see src/OVL.asm):
-;   bbcADFS_SRHA.rom    (ADFS13SHAL) - the filing system and all its
+;   bbcADFS_SRHA.rom    (ADFS13SHAR) - the filing system and all its
 ;                     workspace; sideways RAM bank x, write-enabled
-;   bbcADFS_SRHA_hi.rom (ADFS13SHAH) - the less used parts (most *commands,
+;   bbcADFS_SRHA_hi.rom (ADFS13SHA) - the less used parts (most *commands,
 ;                     OSGBPB, *RUN, *CAT/*EX/*INFO, *HELP, OSWORD &70-&73);
 ;                     bank x+1, RAM or ROM
 
@@ -22,6 +22,7 @@ HD_SCSI		:=	1		; SCSI drivers
 TRIM_REDUNDANT	:=	1
 TRIM_PADDING	:=	1
 SWRAM_SPLIT	:=	1		; see src/OVL.asm
+SELF_LOAD	:=	1		; bank x+1 restores an empty bank x at reset
 SCSI_IDS	:=	1		; select by ID, with a timeout; LUN 0
 SCSI_MULTI_HA	:=	1		; ...ID 0 on adaptor n (see SCSI_SelectA)
 

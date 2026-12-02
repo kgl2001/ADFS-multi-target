@@ -13,7 +13,10 @@
 ;*                                                                             *
 ;* Lower bank x:   &8000 core code, then the overlay area, up to &B0FF         *
 ;*                 &B100-&BEFF static workspace, &BF00 private workspace       *
-;* Upper bank x+1: &8000 header ("ADFS overlays"), then the overlay images     *
+;* Upper bank:     &8000 header ("ADFS overlays r3"), the overlay images, then *
+;*                 (SELF_LOAD) a packed copy of the lower bank.  Usually bank  *
+;*                 x+1, but since r3 any bank: the upper bank tells the lower  *
+;*                 bank where it is at each reset (SL_Service, OVL_Reset).     *
 ;*                                                                             *
 ;* The first byte of the overlay area is the number of the overlay that's in   *
 ;* it (0 = none, &FF = the upper bank is missing).  It's written last, so an   *
@@ -138,11 +141,17 @@ L9436:		.byte	"Exec"
 ;===============================================================================
 		.segment "upper_header"
 		.byte	0,0,0				; no language entry
+.ifdef SELF_LOAD
+		jmp	SL_Service			; service entry (in upper_loader,
+.else						;  so the overlays don't move)
 		jmp	UpperService			; service entry
+.endif
 		.byte	$82				; service ROM, 6502 code
 		.byte	<(UpperCopyright-1-$8000)	; offset of the 0 before "(C)"
 		.byte	<OVL_VERSION
-UpperTitle:	.byte	"ADFS overlays",0		; OVL_Reset checks this title
+UpperTitle:	.byte	"ADFS overlays r3",0		; OVL_Reset checks this title
+						; (" r3": an r2 lower half rejects
+						; it, and moves the version string)
 UpperTitleLen	= * - UpperTitle
 UpperVersion:	.byte	(OVL_VERSION >> 8)+'0', '.', ((OVL_VERSION & $F0) >> 4)+'0', (OVL_VERSION & $0F)+'0'
 		.byte	"sr"
@@ -233,7 +242,7 @@ OvlLoad:	cmp	OVL_AREA
 		sta	ol_st+1
 		lda	#>(OVL_AREA+1)
 		sta	ol_st+2
-ol_lp:		ldy	#$00				; upper bank, set by OVL_Reset
+ol_lp:		ldy	#$00				; upper bank, set by the upper bank
 		jsr	OSRDRM				; (corrupts X and Y)
 ol_st:		sta	$FFFF
 		inc	ol_st+1
@@ -279,7 +288,9 @@ OvlLenHi:	.byte	>(__OVL_DISP_SIZE__-1), >(__OVL_GBPB_SIZE__-1), >(__OVL_GBPB58_S
 
 ;-------------------------------------------------------------------------------
 ; OVL_Reset - called at the end of service 2 on every reset.  Looks for the
-; overlay bank at this bank + 1 and empties the overlay area (so a new upper
+; overlay bank, which can be any bank: at service 1, which comes first, the
+; upper bank finds this one and writes its own number into OvlUpperBank
+; (SL_Service).  It then empties the overlay area (so a new upper
 ; image is always picked up).  The bank counts as missing if its entry in the
 ; MOS ROM type table is 0, so *UNPLUG (IBOS, or anything else that clears the
 ; entry) works on it: as for other ROMs, from the next BREAK.  (IBOS clears
@@ -293,11 +304,8 @@ OVL_Reset:	txa
 		pha
 		lda	$F7
 		pha
-		lda	ZP_MOS_CURROM
-		and	#$0F
-		tay
-		iny					; the bank above
-		sty	OvlUpperBank
+		ldy	OvlUpperBank			; set by the upper bank at
+						; service 1 (SL_Service)
 		lda	#$FF				; assume it isn't there
 		cpy	#$10
 		bcs	@set
@@ -354,7 +362,7 @@ OVL_Reset:	txa
 LA2EA		= HdrVersion + UpperVersionLen - 1	; ends this bank's version string
 		.assert	LA2EA = L8017, error, "version strings differ in length"
 .else
-UpperTitleCopy:	.byte	"ADFS overlays"
+UpperTitleCopy:	.byte	"ADFS overlays r3"
 		.export LA2EA
 LA2EA:		.byte	0				; (also *MOUNT's null string, which was in *COMPACT)
 .endif
@@ -456,3 +464,220 @@ Svc5_Claim:	ldx	ZP_MOS_CURROM
 		tay
 		lda	#$00
 		rts
+
+.ifdef SELF_LOAD
+;===============================================================================
+; Self-loading (SELF_LOAD): this bank carries a packed copy of the lower bank
+; and, at every reset, tells the lower bank where it is - so the two can be in
+; any banks - and puts the lower bank back if it isn't anywhere.  So with this
+; bank in EPROM, plain sideways RAM needs no *SRLOAD.
+;
+; Service call 1 (absolute workspace) is the first call of a reset that this
+; bank acts on (the lower bank looks for its overlays at service 2, after it).
+; It looks through all the other banks for its lower bank: a valid ROM header,
+; the same version string at HdrVersion, and the same first bytes of OVL_Reset
+; (SL_Sig, copied from the lower image after linking).  If it's there, even
+; *UNPLUGged, it writes this bank's number into its OvlUpperBank, and that's
+; all.  If a lower bank with the same version string but other code is there
+; (another revision, such as r2), nothing is done: an old lower bank must be
+; reloaded or cleared by hand.  Otherwise, it unpacks the image into the bank
+; below this one if that bank has no entry in the MOS ROM type table, no valid
+; ROM header and can be written to, or else into the highest other bank that
+; qualifies, enters it in the table and tells it where this bank is.  The MOS
+; offers each service call to the banks from 15 down: a copy below this bank
+; is offered call 1 next, and a copy above (already passed) is handed it here
+; (SL_CALL), its reply going back to the MOS.  Either way it starts as if it
+; had always been there.
+;
+; A bank of sideways RAM with no ROM header that holds data (a RAM disc, say)
+; counts as empty, so could be overwritten if the bank below isn't free.
+;===============================================================================
+		.segment "upper_loader"
+SL_IN		= $A8				; (&A8-&AF: free during a service call)
+SL_OUT		= $AA
+SL_REF		= $AC
+SL_BITS		= $AE
+SL_LEN		= $AF
+SL_RAM		= $0900				; (as ZMMFS: free at reset, and
+						;  safe while the lower bank runs)
+SL_WITH_CALL	= 1
+SL_SIGLEN	= 16
+		.include "unpack.inc"
+
+SL_Service:	cmp	#$01				; only service 1
+		beq	SL_Service1
+		rts
+SL_Service1:	pha
+		txa
+		pha
+		tya
+		pha
+		lda	$F6
+		pha
+		lda	$F7
+		pha
+		lda	#$00				; (no other revision seen)
+		sta	SL_IN
+		ldx	#$0F				; is our lower bank anywhere?
+@find:		cpx	$F4
+		beq	@fnxt
+		stx	SL_REF
+		jsr	SL_IsLower
+		cmp	#$02
+		beq	@tell				; yes
+		ora	SL_IN				; another revision?
+		sta	SL_IN
+		ldx	SL_REF
+@fnxt:		dex
+		bpl	@find
+		lda	SL_IN				; another revision: leave it
+		beq	:+
+		jmp	SL_Out
+:		ldx	$F4				; the bank below, if it's free
+		dex
+		bmi	@high
+		jsr	SL_Free
+		beq	@load
+@high:		ldx	#$0F				; or the highest free bank
+@try:		cpx	$F4
+		beq	@tnxt
+		jsr	SL_Free
+		beq	@load
+		ldx	SL_REF
+@tnxt:		dex
+		bpl	@try
+		bmi	SL_Out				; (none)
+@tell:		jsr	SL_TellIt
+		jmp	SL_Out
+@load:		lda	SL_REF
+		pha
+		lda	#<SL_Blob
+		sta	SL_IN
+		lda	#>SL_Blob
+		sta	SL_IN+1
+		jsr	SL_Unpack
+		pla
+		sta	SL_REF
+		jsr	SL_IsLower			; (check it)
+		cmp	#$02
+		bne	SL_Out
+		lda	#$06				; enter it in the ROM type table
+		sta	$F6
+		lda	#$80
+		sta	$F7
+		ldy	SL_REF
+		jsr	OSRDRM
+		ldx	SL_REF
+		sta	MOS_ROMTYPES,X
+		jsr	SL_TellIt
+		lda	SL_REF				; below this bank: the MOS
+		cmp	$F4				; offers it this call next
+		bcc	SL_Out
+		pla					; above: hand it this call
+		sta	$F7
+		pla
+		sta	$F6
+		pla
+		tay
+		pla
+		pla
+		jsr	SL_CALL				; A and Y as given; its reply
+		ldx	$F4				; goes back to the MOS
+		rts
+SL_Out:		pla
+		sta	$F7
+		pla
+		sta	$F6
+		pla
+		tay
+		pla
+		tax
+		pla
+		rts
+
+; write this bank's number into the OvlUpperBank of the lower bank SL_REF
+SL_TellIt:	ldx	SL_REF
+		jsr	SL_Setup
+		lda	#<OvlUpperBank
+		sta	SL_OUT
+		lda	#>OvlUpperBank
+		sta	SL_OUT+1
+		lda	$F4
+		jmp	SL_PUT
+
+; Z=1 if bank X is free (no table entry, no ROM header, writable); sets
+; SL_REF, and SL_Setup for it
+SL_Free:	stx	SL_REF
+		lda	MOS_ROMTYPES,X
+		bne	@no
+		jsr	SL_HasRom
+		bcs	@no
+		ldx	SL_REF
+		jsr	SL_Setup
+		jmp	SL_TEST
+@no:		lda	#$01
+		rts
+
+; is bank SL_REF our lower bank?  A = 2: yes; 1: same version string, other
+; code (another revision); 0: no
+SL_IsLower:	jsr	SL_HasRom
+		bcc	@none
+		lda	#<HdrVersion
+		sta	$F6
+		lda	#>HdrVersion
+		sta	$F7
+		ldx	#$00
+@ver:		txa
+		pha
+		ldy	SL_REF
+		jsr	OSRDRM
+		sta	SL_BITS
+		pla
+		tax
+		lda	SL_BITS
+		cmp	UpperVersion,X
+		bne	@none
+		inc	$F6				; (HdrVersion is in the header,
+		inx					;  so no page crossing)
+		cpx	#UpperVersionLen
+		bne	@ver
+		lda	#<OVL_Reset
+		sta	$F6
+		lda	#>OVL_Reset
+		sta	$F7
+		ldx	#$00
+@sig:		txa
+		pha
+		ldy	SL_REF
+		jsr	OSRDRM
+		sta	SL_BITS
+		pla
+		tax
+		lda	SL_BITS
+		cmp	SL_Sig,X
+		bne	@other
+		inc	$F6
+		bne	:+
+		inc	$F7
+:		inx
+		cpx	#SL_SIGLEN
+		bne	@sig
+		lda	#$02
+		rts
+@other:		lda	#$01
+		rts
+@none:		lda	#$00
+		rts
+
+; the first SL_SIGLEN bytes of OVL_Reset in the lower bank, put here after
+; linking (scripts/lzpack.py copy)
+		.export	SL_Sig
+SL_Sig:		.res	SL_SIGLEN, 0
+		.export	OVL_Reset_Sig
+OVL_Reset_Sig	= OVL_Reset
+
+; the packed lower bank is put here after linking (scripts/lzpack.py embed);
+; this must be the last thing in the bank
+		.export SL_Blob
+SL_Blob:
+.endif

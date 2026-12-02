@@ -68,6 +68,8 @@ OBJS_bbcADFS_SR=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOP
 OBJS_bbcADFS_SRID=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_bbcADFS_SRHA=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_bbcADFS_SRSM=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
+OBJS_masSCSI_SM_LD=		SWRLoad
+OBJS_masSCSI_HA_LD=		SWRLoad
 OBJS_bbcSCSI_AH=		$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_bbcSCS2= 			$(ADFS) $(SCSI2_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_elkIDE=			$(ADFS) $(IDE_DRIVERS) 		$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
@@ -92,6 +94,11 @@ LINK_bbcADFS_SR=	bbcADFS_SR
 LINK_bbcADFS_SRID=	bbcADFS_SRID
 LINK_bbcADFS_SRHA=	bbcADFS_SRHA
 LINK_bbcADFS_SRSM=	bbcADFS_SRSM
+LINK_masSCSI_SM_LD=	swrload
+LINK_masSCSI_HA_LD=	swrload
+# loader ROMs: the image each one packs (after linking) and carries
+LDIMG_masSCSI_SM_LD=	masSCSI_SM
+LDIMG_masSCSI_HA_LD=	masSCSI_HA
 LINK_bbcSCSI_AH=	default
 LINK_bbcSCS2=		default
 LINK_elkIDE=		default
@@ -123,6 +130,11 @@ $(BUILDDIR)/%.rom $(BUILDDIR)/%.dbg: \
 		$(addprefix $(BUILDDIR)/${ROMNAME}/, $(addsuffix .o, ${OBJS_${ROMNAME}})) \
 		$(addprefix linkscripts/, $(addsuffix .lnk.cfg, ${LINK_${ROMNAME}}))
 	$(LD) $(LDFLAGS) --dbgfile $(basename $@).dbg -C $(filter %.lnk.cfg, $^) -o $@ -m $(basename $@).map $(filter %.o, $^)
+	@if grep -q '^SELF_LOAD' $(BUILDDIR)/$(ROMNAME)/config.inc; then \
+		python3 $(SCRIPTS)/lzpack.py copy $@ $(BUILDDIR)/$(ROMNAME)_hi.rom $(basename $@).dbg OVL_Reset SL_Sig 16 && \
+		python3 $(SCRIPTS)/lzpack.py embed $@ $(BUILDDIR)/$(ROMNAME)_hi.rom $(basename $@).dbg SL_Blob || { rm -f $@; exit 1; }; fi
+	@if [ -n "$(LDIMG_$(ROMNAME))" ]; then \
+		python3 $(SCRIPTS)/lzpack.py embed $(BUILDDIR)/$(LDIMG_$(ROMNAME)).rom $@ $(basename $@).dbg SL_Blob || { rm -f $@; exit 1; }; fi
 	$(SCRIPTS)/ca65lstupdate.pl $(basename $@).dbg $(BUILDDIR)/$(ROMNAME)
 
 $(BUILDDIR)/%.noi: $(BUILDDIR)/%.dbg
