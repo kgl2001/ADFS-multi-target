@@ -25,6 +25,7 @@ CMOS_PER_ROM_BASE = 30  ; fixed CMOS ram address VFS originally has 20
 
 HDDBASE=$FC40		; VFS controller
 VERBASE=$202		; Pi1MHz VFS: 2.00 + the Pi's mouse redirect, VDU redirect, USB mouse
+VFS_REVISION=2		; see bbcVFS_Pi1MHz_lo.inc
 
 MOUSE_REDIRECT = $FCAC ; Address of Pi mouse redirector
 
