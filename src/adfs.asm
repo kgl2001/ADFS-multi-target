@@ -178,14 +178,24 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;		  1.0z = Electron
 ;		  1.3z = BBC B/B+
 ;		  1.5z = Master
-;	      z=%abcd
+;	      z=%dddb
+;		 ||||
 ;		 |||+---preserve context on break and various bugfixes
-;		 |00----SCSI drivers
-;		 |01----IDE drivers
-;		 |10----SCSI2 (Dossytronics board; 'reserved' in JGH's list)
-;		 |11----User port MMC drivers
-;		 +------(device drivers in parallel ROM, workspace at &B000:
-;			 Dave Hitchens' builds, not built here)
+;		 +++----drivers (after JGH, as a number, not separate bits):
+;			000 SCSI
+;			001 IDE
+;			010 Dossytronics SCSI2
+;			011 User port MMC
+;			100 drivers in a parallel ROM (Pegasus; Dave Hitchens'
+;			    builds, not built here)
+;			101-111 would make z 10-15, not a decimal digit, so
+;			    they can't be used
+;	  &8008 holds the BCD of the last two digits, e.g. &30 for 1.30.
+;
+; Whether ADFS raises PAGE is shown, as usual, by its workspace byte
+; ?(&DF0+ROM): &00-&3F workspace in main memory (raises PAGE), &40-&7F
+; disabled, &80-&BF hidden in sideways ROM space (the split builds: &BF,
+; their private page &BF00), &C0-&FF Hazel (Master).
 ;
 ; Variants built here that the number can't express are marked by letters
 ; after it, in the version text only (the binary version at &8008 is the
@@ -196,9 +206,14 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;	       (SCSI_IDS)
 ; and their *HELP text adds a revision, " rN" (ADFS_REVISION), as in JGH's
 ; "1.33r23": the number and letters say what the ROM is, the revision which
-; release of it.  E.g. "1.30srid", *HELP "Advanced DFS 1.30srid r1".
+; release of it.  E.g. "1.30srid", *HELP "Advanced DFS 1.30srid r2".  The
+; text form is X.YZ(comments)(space)(rN): only X.YZ is in the binary version.
+;   r1 - first release
+;   r2 - split builds: workspace byte &BF (not &3F), so ?(&DF0+ROM) shows the
+;        workspace in sideways ROM space; fixes *COMPACT <SP> <LP> giving
+;        'Bad compact' for start pages below &40
 .if .def(SWRAM_SPLIT) || .def(SCSI_IDS)
-ADFS_REVISION = 1
+ADFS_REVISION = 2
 .endif
 .endif
 ;;;;; NOTE: currently the ELK_MINCE_COMPACT forces version 1.30
@@ -5443,8 +5458,14 @@ _hazOk:
 		sta	$0DF0,X
 _lbbc9AB0:
 		lda	$0DF0,X
+.ifdef SWRAM_SPLIT
+		asl	A				; b7 -> C, b6 -> N
+		bcs	_lbbc9AB9			; &80-&FF: enabled (&BF: workspace
+		bpl	_lbbc9AB9			; in this bank); &00-&3F: enabled
+.else
 		cmp	#$40
 		bcc	_lbbc9AB9
+.endif
 		pla
 Serv0:
 		rts
@@ -7971,7 +7992,7 @@ LA35F:		jmp	brkBadCompact
 ;;
 LA362:		beq	LA35F
 		sta	WKSP_ADFS_261
-.if TARGETOS <= 1
+.if (TARGETOS <= 1) && (!.def(SWRAM_SPLIT))	; (split: no workspace in main memory)
 		ldx	ZP_MOS_CURROM
 		lda	$0DF0,X
 		cmp	WKSP_ADFS_260
@@ -8694,8 +8715,7 @@ LA72F:		jsr	L834E				; Generate error
 GetWkspAddr_BA:						; LA744
 .ifdef SWRAM_SPLIT
 		ldx	ZP_MOS_CURROM
-		lda	$0DF0,X
-		ora	#$80				; &3F -> &BF: the page in this bank
+		lda	$0DF0,X				; &BF: the page in this bank
 .elseif .def(VFS_MODELB)
 		lda	ZP_MOS_CURROM
 		and	#$0F				; without MEMSEL
