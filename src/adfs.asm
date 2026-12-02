@@ -722,7 +722,8 @@ HA_MapID:	.byte	$01, $01, $01, $01		; SCSI ID, as a bit: 1 << ID
 HA_MapLun:	.byte	$00, $20, $40, $60		; LUN << 5
 HA_LUN:		.byte	$00				; LUN << 5 of the drive selected last
 
-; *SCSIMAP - show the mapping, or *SCSIMAP <drive> <adaptor> <ID> <LUN>
+; *SCSIMAP - show the mapping, or *SCSIMAP <Drv> <Adr> <ID> <LUN>
+;   (<Adr> = adaptor 0-3; *HELP shows this as two 12-wide strings, 8 and 9)
 ; (drive and adaptor 0-3, ID and LUN 0-7) to set one drive's.  Dismounts the
 ; drive first, as *DISMOUNT, so its files are closed and nothing about it is
 ; remembered from the old mapping.  An error if the bank is write-protected.
@@ -735,7 +736,7 @@ SM_NumR:	jsr	SM_Num				; a number 0-7
 		bcs	SM_Bad
 		rts
 SM_Bad:		jsr	GenerateErrorNoSuff
-		.byte	$DC, "Syntax: SCSIMAP (<drv> <adaptor> <ID> <LUN>)", 0
+		.byte	$DC, "Syntax: SCSIMAP (<Drv> <Adr> <ID> <LUN>)", 0
 SM_RO:		jsr	GenerateErrorNoSuff
 		.byte	$C9, "ADFS bank read-only", 0
 ; SM_Num - the next number on the command line, skipping spaces: C=0 and A
@@ -7406,6 +7407,10 @@ L9E95:		.byte	<L9FFB
 		.byte	<L9FDD
 		.byte	<L9FE7
 		.byte	<L9FF4
+.ifdef SCSI_MAP
+		.byte	<L9FSM1				; 8, 9: *SCSIMAP (two halves)
+		.byte	<L9FSM2
+.endif
 		OVLEND
 
 ;;
@@ -7631,7 +7636,7 @@ cmdLE:
 	.byte	"RENAME",   >(starRENAME-1)	, <(starRENAME-1)	, $22
 	CMDOVL	OVL_RENAME
 .ifdef SCSI_MAP
-	.byte	"SCSIMAP",  >(starSCSIMAP-1)	, <(starSCSIMAP-1)	, $00
+	.byte	"SCSIMAP",  >(starSCSIMAP-1)	, <(starSCSIMAP-1)	, $89
 	CMDOVL	OVL_RUN
 .endif
 	.byte	"TITLE",    >(starTITLE-1)	, <(starTITLE-1)	, $70
@@ -7651,13 +7656,23 @@ L9FBD:		.byte	"<Ob Spec>"
 		.byte	$00
 L9FC7:		.byte	"<*Ob Spec*>"
 		.byte	$00
+.ifdef SCSI_MAP
+L9FD3:		.byte	"(<Drv>)"			; to match *SCSIMAP's (<Drv> ...)
+.else
 L9FD3:		.byte	"(<Drive>)"
+.endif
 		.byte	$00
 L9FDD:		.byte	"<SP> <LP>"
 		.byte	$00
 L9FE7:		.byte	"(L)(W)(R)(E)"
 		.byte	$00
 L9FF4:		.byte	"<Title>"
+.ifdef SCSI_MAP					; each half exactly 12 wide, so they join up
+		.byte	$00
+L9FSM1:		.byte	"(<Drv> <Adr>"
+		.byte	$00
+L9FSM2:		.byte	" <ID> <LUN>)"
+.endif
 L9FFB:		.byte	$00
 .endif
 .if (TARGETOS <= 1) && (.def(HD_SCSI2))

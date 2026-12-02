@@ -261,7 +261,8 @@ as 150ha) let each hard drive 0-3 be any host adaptor (&FC40, &FC44, &FC48, &FC4
 ID (0-7) and LUN (0-7):
 
     *SCSIMAP                    show the mapping
-    *SCSIMAP <drv> <adaptor> <ID> <LUN>
+    *SCSIMAP <Drv> <Adr> <ID> <LUN>
+                                <Adr> is the adaptor: 0-3 for &FC40, &FC44, &FC48, &FC4C
     *SCSIMAP 2 0 0 1            drive 2 = LUN 1 of SCSI ID 0 on the adaptor at &FC40
 
 As built, drive n is LUN n of SCSI ID 0 on &FC40, as in standard ADFS, so with no

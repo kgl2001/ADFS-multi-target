@@ -89,19 +89,32 @@ OVL_VERSION	= VERBASE			; as VERSION in adfs.asm
 ; *HELP's syntax strings must be in one page; the overlay area starts on a
 ; page boundary, so put them first.
 		.export L9FB1, L9FBD, L9FC7, L9FD3, L9FDD, L9FE7, L9FF4, L9FFB
+.ifdef SCSI_MAP
+		.export L9FSM1, L9FSM2
+.endif
 L9FB1:		.byte	"<List Spec>"
 		.byte	$00
 L9FBD:		.byte	"<Ob Spec>"
 		.byte	$00
 L9FC7:		.byte	"<*Ob Spec*>"
 		.byte	$00
+.ifdef SCSI_MAP
+L9FD3:		.byte	"(<Drv>)"			; to match *SCSIMAP's (<Drv> ...)
+.else
 L9FD3:		.byte	"(<Drive>)"
+.endif
 		.byte	$00
 L9FDD:		.byte	"<SP> <LP>"
 		.byte	$00
 L9FE7:		.byte	"(L)(W)(R)(E)"
 		.byte	$00
 L9FF4:		.byte	"<Title>"
+.ifdef SCSI_MAP					; each half exactly 12 wide, so they join up
+		.byte	$00
+L9FSM1:		.byte	"(<Drv> <Adr>"
+		.byte	$00
+L9FSM2:		.byte	" <ID> <LUN>)"
+.endif
 L9FFB:		.byte	$00
 		OVLID	"OVL_GBPB", OVL_GBPB
 		OVLID	"OVL_GBPB58", OVL_GBPB58
