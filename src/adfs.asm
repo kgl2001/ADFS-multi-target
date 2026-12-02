@@ -5776,6 +5776,17 @@ ServiceCallHandlerL9ACE:
 ;; --------------------------------------------
 Serv0:		rts					; &80-&BF -> ROM disabled
 L9AD6:		bvs	Serv0				; &40-&7F -> ROM disabled
+	.elseif .def(VFS_MODELB)
+		; Model B, no Hazel: &00-&3F main memory, &80-&BF this ROM's own
+		; sideways bank (the lower half: &B0), both enabled; &40-&7F disabled
+		pha
+		lda	$0DF0,X				; Check ROM w/s byte
+		eor	#$40				; &40-&7F -> &00-&3F
+		cmp	#$40				; C=0: disabled
+		pla
+		bcs	_hazOk
+Serv0:		rts
+_hazOk:
 	.else
 		pha
 		lda	$0DF0,X				; Check ROM w/s byte
@@ -7225,6 +7236,7 @@ L9DF6:		jsr	L92A8
 		.byte	(VERBASE & $0F)+'0'
 .ifdef VFS_MODELB
 		.byte	"ib"				; Model B + IntegraB build
+		.byte	.sprintf(" r%d", VFS_REVISION)
 .endif
 		.byte	$8D
 .elseif .def(HD_SCSI_XDFS)
@@ -9197,8 +9209,7 @@ GetWkspAddr_BA:						; LA744
 		lda	ZP_MOS_CURROM
 		and	#$0F				; without MEMSEL
 		tax
-		lda	$0DF0,X
-		and	#$BF				; &F0 -> &B0: the page in this bank
+		lda	$0DF0,X				; &B0: the page in this bank
 .else
 		ldx	ZP_MOS_CURROM
 		lda	$0DF0,X

@@ -61,6 +61,14 @@ CMOS_PER_ROM_BASE = 30  ; fixed CMOS ram address VFS originally has 20
 
 HDDBASE=$FC40		; VFS controller
 VERBASE=$202		; Pi1MHz VFS: 2.00 + the Pi's mouse redirect, VDU redirect, USB mouse
+; VFS_REVISION is shown in *HELP after the version, as ADFS's revisions
+; ("Videodisc FS 2.02ib r2"): the version says what the ROM is, the revision
+; which release of it.
+;   r1 - first release
+;   r2 - the lower half holds &B0 in ?(&DF0+ROM), its private page in its
+;        own bank (&80-&BF: workspace in sideways ROM space), not &F0 (which
+;        means Hazel, which a Model B doesn't have)
+VFS_REVISION=2
 
 MOUSE_REDIRECT = $FCAC ; Address of Pi mouse redirector
 
