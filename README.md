@@ -124,29 +124,31 @@ split builds (sr) hold &BF there: their private page, &BF00 in their own bank.
 | sm      | each hard drive mapped to any adaptor, SCSI ID and LUN with *SCSIMAP
 
 *HELP adds a revision, as in JGH's "1.33r23": the number and letters say what the ROM is,
-and the revision which release of it, e.g. "Advanced DFS 1.30srid r2". The revision is
-ADFS_REVISION in src/adfs.asm; a build's revision only goes up when that build changes,
-and each release is tagged in git.
+and the revision which release of it, e.g. "Advanced DFS 1.30srid r3". All these builds
+share one revision number (ADFS_REVISION in src/adfs.asm), and each release is tagged in
+git.
 
 - r1: first release.
 - r2: split builds hold &BF in ?(&DF0+ROM), not &3F (which claimed workspace at &3F00 in
   main memory); this also fixes *COMPACT <SP> <LP> giving 'Bad compact' for start pages
   below &40. The single-ROM builds only change their revision text.
-- r3: split builds only. The upper half restores an empty lower half at reset, and the
-  two halves can be in any banks (see "Self-loading" below). r2 and r3 halves don't mix:
-  an r2 lower half rejects an r3 upper half ("No ADFS overlays"), and an r3 upper half
-  won't load a copy of its lower half while an r2 one is present. Use matching halves.
+- r3: split builds: the ROM installs its RAM image at reset if it isn't present, and
+  the two can be in any banks (see "Self-loading" below). r2 and r3 don't mix:
+  an r2 RAM image rejects an r3 ROM ("No ADFS overlays"), and an r3 ROM won't install
+  its RAM image while an r2 one is present. Use a matching ROM and RAM image.
+  The single-ROM builds only change their revision text; the Master ones (150ha, 150sm)
+  also get loader ROMs (see "Self-loading" below).
 
 | Build        | Version text | *HELP          | &8008
 |--------------|--------------|----------------|------
-| bbcSCSI_ID   | 1.30id       | 1.30id r2      | &30
-| masSCSI_ID   | 150id        | 1.50id r2      | &50
+| bbcSCSI_ID   | 1.30id       | 1.30id r3      | &30
+| masSCSI_ID   | 150id        | 1.50id r3      | &50
 | bbcADFS_SR   | 1.30sr       | 1.30sr r3      | &30
 | bbcADFS_SRID | 1.30srid     | 1.30srid r3    | &30
 | bbcADFS_SRHA | 1.30srha     | 1.30srha r3    | &30
-| masSCSI_HA   | 150ha        | 1.50ha r2      | &50
+| masSCSI_HA   | 150ha        | 1.50ha r3      | &50
 | bbcADFS_SRSM | 1.30srsm     | 1.30srsm r3    | &30
-| masSCSI_SM   | 150sm        | 1.50sm r2      | &50
+| masSCSI_SM   | 150sm        | 1.50sm r3      | &50
 
 These four builds also set up the extended vectors differently. The original code
 writes the ROM number into every byte of its table that is &FF, so a filing system
@@ -179,10 +181,10 @@ all its workspace in sideways RAM, and PAGE stays at &E00. Other filing systems 
 raise PAGE as usual. bbcADFS_SRID is the same with SCSI_IDS. One link makes both images
 of each:
 
-| Half  | File                          | Release name  | Contents
+| Part  | File                          | Release name  | Contents
 |-------|-------------------------------|---------------|-----------------------------------
 | lower | bbcADFS_SR.rom                | ADFS130SRR    | the filing system and its workspace
-| upper | bbcADFS_SR_hi.rom             | ADFS130SR     | overlays, and a packed copy of the lower half
+| upper | bbcADFS_SR_hi.rom             | ADFS130SR     | overlays, and a packed copy of the RAM image
 | lower | bbcADFS_SRID.rom              | ADFS13SIDR    | as above, SCSI IDs
 | upper | bbcADFS_SRID_hi.rom           | ADFS13SID     |
 | lower | bbcADFS_SRHA.rom              | ADFS13SHAR    | as above, one drive per host adaptor
@@ -190,16 +192,18 @@ of each:
 | lower | bbcADFS_SRSM.rom              | ADFS13SSMR    | as above, drive mapping (*SCSIMAP)
 | upper | bbcADFS_SRSM_hi.rom           | ADFS13SSM     |
 
-The upper half (overlays) has the plain release name: from r3 it's the only file
-most people need; the lower half's release name ends in R (the image for sideways RAM).
-(Below, "bank x" is the lower half's bank, and "bank x+1" the upper half's; since r3 they
-can be any two banks, though the bank directly above is still the usual place.)
+Each build is a ROM and a RAM image. The ROM (overlays, and a packed copy of the RAM image)
+has the plain release name: from r3 it's the only file most people need. The RAM image (the
+filing system itself, which runs from sideways RAM) ends in R. In the source they're the
+lower bank (bbcADFS_*.rom, the RAM image) and the upper bank (bbcADFS_*_hi.rom, the ROM).
+(Below, "bank x" is the RAM image's bank, and "bank x+1" the ROM's; since r3 they can be
+any two banks, though the bank directly above is still the usual place.)
 
-- The lower half's bank must be write-enabled sideways RAM; if it isn't, ADFS switches
-  itself off. The upper half can be in RAM or ROM. With the upper half in ROM, the lower
-  half needn't be loaded at all: the upper half puts it back at reset (see "Self-loading"
-  below), so the upper half is all most people need; the lower half is there for
-  reloading by hand (an upgrade, or a clean copy with the default *SCSIMAP settings).
+- The RAM image's bank must be write-enabled sideways RAM; if it isn't, ADFS switches
+  itself off. The ROM can be in a ROM socket or sideways RAM. The RAM image needn't be
+  loaded at all: the ROM installs it at reset (see "Self-loading" below), so the ROM is
+  all most people need; the RAM image is there for reloading by hand (an upgrade, or a
+  clean copy with the default *SCSIMAP settings).
   Nothing in it is IntegraB-specific.
 - Battery-backed sideways RAM (IntegraB, IFEL boards) keeps ADFS, and *SCSIMAP settings,
   over power-off. A 32K FRAM (e.g. FM18W08, which has the 62256 static RAM pinout) does the
@@ -207,7 +211,7 @@ can be any two banks, though the bank directly above is still the usual place.)
   same socket mods (R/W and the upper address lines). FRAM is fast enough for a sideways
   slot, but reads wear it as well as writes, so use a current part rated for around 10^14
   cycles rather than an old low-endurance one.
-- Unlike the split VFS, the halves don't call each other: almost all ADFS code uses the
+- Unlike the split VFS, the two don't call each other: almost all ADFS code uses the
   workspace, which the upper bank can't see. Instead, the filing system calls (OSFILE,
   OSFIND, OSARGS, OSBGET/OSBPUT), the disc drivers and the service calls stay in bank x,
   and the rest (the *command dispatcher and most commands, OSGBPB, *RUN, *CAT/*EX/*INFO,
@@ -221,8 +225,8 @@ can be any two banks, though the bank directly above is still the usual place.)
   current drive and directory can't be changed, because *MOUNT, *DIR and the other
   *commands all go through the command dispatcher, which is an overlay: they, and
   OSGBPB, give "No ADFS overlays". *HELP ADFS shows nothing, and other errors keep
-  their numbers but have no message. ADFS looks for its upper half at every BREAK (in the
-  bank the upper half gave it at service call 1), and treats
+  their numbers but have no message. ADFS looks for its ROM at every BREAK (in the bank
+  the ROM gave it at service call 1), and treats
   it as missing if its entry in the MOS ROM type table is 0, so *UNPLUG on it (IBOS, or
   any utility that clears the entry) takes effect from the next BREAK, as for any ROM.
 - Floppy transfers to the workspace are by NMI. In case an interrupt routine in another
@@ -294,42 +298,39 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   ID, with the same 'Not found' handling as 1.30srha.
 - The Model B build makes room by also moving the 'Data lost' message to bank x+1, keeping
   a copy of the 'Aborted' error in each overlay that uses it, checking for bank x+1 by
-  comparing version strings (so the two halves must also be the same version), and
+  comparing version strings (so the ROM and RAM image must also be the same version), and
   leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work).
 
-## Self-loading - the upper half restores the lower half, and loader ROMs for the Master
+## Self-loading - the ROM installs the RAM image, and loader ROMs for the Master
 
-Each Model B split build's upper half (ADFS130SR, ADFS13SID, ADFS13SHA, ADFS13SSM)
-carries a packed copy of its lower half, and since r3 the two halves can be in any banks.
-So with the upper half in EPROM, the lower half's bank can be plain sideways RAM that loses
-its contents at power-off: no *SRLOAD, and no other filing system needed to load ADFS.
+Each Model B split build's ROM (ADFS130SR, ADFS13SID, ADFS13SHA, ADFS13SSM) carries a
+packed copy of its RAM image, and since r3 the two can be in any banks. So with the ROM in
+EPROM, the RAM image's bank can be plain sideways RAM that loses its contents at
+power-off: no *SRLOAD, and no other filing system needed to load ADFS.
 
-- At each reset, the upper half acts on service call 1, which comes before the lower half
+- At each reset, the ROM acts on service call 1, which comes before the RAM image
   looks for its overlays (at service call 2). It looks through the other banks for its
-  lower half (the same version string, and the same code), and if it's there - even
+  RAM image (the same version string, and the same code), and if it's there - even
   *UNPLUGged - just tells it which bank the overlays are in.
-- If it isn't anywhere, the upper half unpacks a copy (well under a second) into the bank
+- If it isn't anywhere, the ROM unpacks a copy (well under a second) into the bank
   directly below itself if that bank has no entry in the MOS ROM type table, no valid ROM
   header and can be written to, or else into the highest other bank that qualifies, and
   enters it in the table. The MOS offers each service call to the banks from 15 down: a
-  copy below the upper half is offered call 1 next, and a copy above it is handed the
-  call by the upper half. Either way ADFS starts as if it had been there all along, with
+  copy below the ROM is offered call 1 next, and a copy above it is handed the
+  call by the ROM. Either way ADFS starts as if it had been there all along, with
   no BREAK needed.
-- Nothing is ever written over a lower half that's already there, so *SCSIMAP settings in
+- Nothing is ever written over a RAM image that's already there, so *SCSIMAP settings in
   battery-backed RAM are kept. On RAM that loses its contents, they go back to the default
   at each power-on, so put the *SCSIMAP commands in !BOOT.
-- Sideways RAM without a battery can keep most of its contents for a few seconds after
-  power-off. If the machine is switched back on too soon, a copy can be left with a good
-  header but damaged code, which the MOS will start, and which can hang the machine (as
-  with any ROM image in sideways RAM). Leave it off for a few seconds; and battery-backed
-  RAM, where there is some, is the place for the lower half.
-- With IBOS, *CONFIGURE FILE names a bank: if the lower half ends up in some other bank,
-  configure that bank. To put the lower half in a particular bank, *SRLOAD it there (and
-  clear any copy that was loaded elsewhere) and press BREAK: the upper half finds it.
-- If a lower half of another revision is present (e.g. r2), the upper half does nothing,
-  and that lower half reports "No ADFS overlays": reload it, or clear its bank, to upgrade.
+- Battery-backed sideways RAM, where there is some, is the best place for the RAM image:
+  it's installed once and kept, with its *SCSIMAP settings.
+- With IBOS, *CONFIGURE FILE names a bank: if the RAM image ends up in some other bank,
+  configure that bank. To put the RAM image in a particular bank, *SRLOAD it there (and
+  clear any copy that was loaded elsewhere) and press BREAK: the ROM finds it.
+- If a RAM image of another revision is present (e.g. r2), the ROM does nothing,
+  and that RAM image reports "No ADFS overlays": reload it, or clear its bank, to upgrade.
 - A bank of sideways RAM holding data with no ROM header (a RAM disc, say) looks empty, so
-  it could be overwritten if it's the bank below the upper half, or the highest free one
+  it could be overwritten if it's the bank below the ROM, or the highest free one
   when that isn't free.
 
 The Master builds that need sideways RAM (masSCSI_SM, masSCSI_HA) are single 16K images,
@@ -355,7 +356,7 @@ The packing is done after linking by scripts/lzpack.py (an LZ format with gamma-
 lengths, about 55-70% of the original size); src/includes/unpack.inc is the 6502 unpacker,
 shared by both. The unpacker writes to the other bank through three short routines it
 copies into main memory (the bottom of the stack page for the
-Model B upper halves, page &09 for the loaders).
+Model B ROMs, page &09 for the loaders).
 
 # Tools required
 

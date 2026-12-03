@@ -218,14 +218,14 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;   r2 - split builds: workspace byte &BF (not &3F), so ?(&DF0+ROM) shows the
 ;        workspace in sideways ROM space; fixes *COMPACT <SP> <LP> giving
 ;        'Bad compact' for start pages below &40
-;   r3 - split builds only: the upper half restores an empty lower half at
+;   r3 - split builds: the upper half restores an empty lower half at
 ;        reset (SELF_LOAD), and the two halves can be in any banks (the
 ;        upper half tells the lower where it is).  r2 and r3 halves don't
-;        mix (src/OVL.asm).  A build's revision only goes up when it changes.
-.if .def(SWRAM_SPLIT)
+;        mix (src/OVL.asm).  The single-ROM builds only change their
+;        revision text (and the Master ones get loader ROMs, SWRLoad.asm).
+;        All these builds share one revision number.
+.if .def(SWRAM_SPLIT) || .def(SCSI_IDS)
 ADFS_REVISION = 3
-.elseif .def(SCSI_IDS)
-ADFS_REVISION = 2
 .endif
 ; HA_ROOM: the split multi-adaptor build, which moves a little more into its
 ; overlays to make room for the adaptor code (see SCSI_UseHA)
