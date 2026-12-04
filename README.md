@@ -358,17 +358,42 @@ shared by both. The unpacker writes to the other bank through three short routin
 copies into main memory (the bottom of the stack page for the
 Model B ROMs, page &09 for the loaders).
 
+# Building
+
+    make roms       build every ROM into build/ (and the release-named copies)
+    make check      also check the overlay rules of the split builds
+    make            roms, plus an .ssd of them and comparison disassemblies
+
+`make roms` does everything for the self-loading ROMs; there's no separate step:
+
+- Model B split builds (bbcADFS_SR, SRID, SRHA, SRSM): one ld65 link makes both images,
+  bbcADFS_xx.rom (the RAM image) and bbcADFS_xx_hi.rom (the ROM). src/Makefile then runs
+  scripts/lzpack.py twice on the ROM: `copy` puts the first 16 bytes of the RAM image's
+  OVL_Reset at SL_Sig (how the ROM recognises its own RAM image), and `embed` packs the
+  whole 16K RAM image into the ROM at SL_Blob, the end of the overlays. The release-named
+  copies (ADFS13SSM = the ROM, ADFS13SSMR = the RAM image, etc.) are made after that.
+- Master loader ROMs (masSCSI_SM_LD, masSCSI_HA_LD, released as masSM_LDR and masHA_LDR):
+  the top-level Makefile builds the image (masSCSI_SM / masSCSI_HA) first, then always
+  rebuilds the loader: src/SWRLoad.asm takes the image's header with .incbin, and after
+  linking, src/Makefile runs `lzpack.py embed` to pack the image into the loader at
+  SL_Blob. The image each loader carries is set by LDIMG_<name> in src/Makefile, and its
+  title by LD_TITLE in src/configs/<name>.inc.
+- If a packed image doesn't fit in the space left, lzpack.py stops the build with the
+  sizes. It also unpacks what it packed and compares it with the original before writing,
+  so a packing fault can't produce a ROM that installs a bad copy.
+- To pack an image by hand: `python3 scripts/lzpack.py pack <16K image> <out>`.
+
 # Tools required
 
-[BeebAsm](https://github.com/stardot/beebasm)
+[cc65](https://cc65.github.io/) - ca65 and ld65, the assembler and linker (V2.19 used)
 
-[dfs](https://github.com/dominicbeesley/dfs-0.4)
-
-[da65](https://cc65.github.io/doc/da65.html) - needed for comparisons
+python3 - for packing the self-loading images (scripts/lzpack.py) and make check
 
 perl 5.0 - for extracting symbols
 
-python3 - for packing the self-loading images (scripts/lzpack.py) and make check
+[dfs](https://github.com/dominicbeesley/dfs-0.4) - for the .ssd
+
+[da65](https://cc65.github.io/doc/da65.html) (part of cc65) - needed for comparisons
 
 
 
