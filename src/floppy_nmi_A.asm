@@ -32,7 +32,7 @@ LBD31:
 .endif
 		jmp	FloppyWaitNMIFinish
 	;; TODO: this block looks to be pretty redundant!
-	.ifndef IDE_HOG_TMP
+	.if (!.def(IDE_HOG_TMP)) && (!.def(TRIM_PADDING))
 ;;
 .ifdef USE65C12
 		lda	#FDCSIDE

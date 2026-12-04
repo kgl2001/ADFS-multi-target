@@ -45,6 +45,8 @@ OBJS_masIDE= 			$(ADFS) $(IDE_DRIVERS) 		$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRI
 OBJS_masSCSI=   		$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_masVFS=   			$(ADFS) $(SCSI_DRIVERS_VFS) 	$(TUBE_DRIVERS) $(STARMAP) $(VFS_EXTRAS)
 OBJS_masVFS_Pi1MHz=   			$(ADFS) $(SCSI_DRIVERS_VFS) 	$(TUBE_DRIVERS) $(STARMAP) $(VFS_EXTRAS)
+OBJS_bbcVFS_Pi1MHz_lo=			$(ADFS) $(SCSI_DRIVERS_VFS) 	$(TUBE_DRIVERS) $(STARMAP) VFS_Config VFS_Far
+OBJS_bbcVFS_Pi1MHz_hi=			VFS_Upper VFS_Far VFS_Mouse VFS_TubeHost VFS_Gxr
 OBJS_masMMC_hog_SD= 		$(ADFS) $(MMC_DRIVERS) 		$(TUBE_DRIVERS) $(STARMAP)
 OBJS_masMMC_hog_SDT= 		$(ADFS) $(MMC_DRIVERS) 		$(TUBE_DRIVERS) $(STARMAP)
 OBJS_masMMC_hog_SD2= 		$(ADFS) $(MMC_DRIVERS) 		$(TUBE_DRIVERS) $(STARMAP)
@@ -58,6 +60,16 @@ OBJS_bbcIDE_hog_JGH_133r23=	$(ADFS) $(IDE_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $
 OBJS_bbcIDE_hog_DC=		$(ADFS) $(IDE_DRIVERS) 		$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_bbcIDEF= 			$(ADFS) $(IDE_DRIVERS_F) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_bbcSCSI= 			$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
+OBJS_bbcSCSI_ID= 		$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
+OBJS_masSCSI_ID=   		$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
+OBJS_masSCSI_HA=   		$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP)
+OBJS_masSCSI_SM=   		$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP)
+OBJS_bbcADFS_SR=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
+OBJS_bbcADFS_SRID=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
+OBJS_bbcADFS_SRHA=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
+OBJS_bbcADFS_SRSM=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
+OBJS_masSCSI_SM_LD=		SWRLoad
+OBJS_masSCSI_HA_LD=		SWRLoad
 OBJS_bbcSCSI_AH=		$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_bbcSCS2= 			$(ADFS) $(SCSI2_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_elkIDE=			$(ADFS) $(IDE_DRIVERS) 		$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
@@ -74,6 +86,19 @@ LINK_bbcIDE_hog_JGH_133r23=default
 LINK_bbcIDE_hog_DC=	default
 LINK_bbcIDEF=		default
 LINK_bbcSCSI=		default
+LINK_bbcSCSI_ID=	default
+LINK_masSCSI_ID=	default
+LINK_masSCSI_HA=	masSCSI_HA
+LINK_masSCSI_SM=	masSCSI_SM
+LINK_bbcADFS_SR=	bbcADFS_SR
+LINK_bbcADFS_SRID=	bbcADFS_SRID
+LINK_bbcADFS_SRHA=	bbcADFS_SRHA
+LINK_bbcADFS_SRSM=	bbcADFS_SRSM
+LINK_masSCSI_SM_LD=	swrload
+LINK_masSCSI_HA_LD=	swrload
+# loader ROMs: the image each one packs (after linking) and carries
+LDIMG_masSCSI_SM_LD=	masSCSI_SM
+LDIMG_masSCSI_HA_LD=	masSCSI_HA
 LINK_bbcSCSI_AH=	default
 LINK_bbcSCS2=		default
 LINK_elkIDE=		default
@@ -90,6 +115,8 @@ LINK_masMMC_hog_SD3T=	masMMC_hog
 LINK_masBM_XDFS=	default
 LINK_masVFS=		masVFS
 LINK_masVFS_Pi1MHz=	masVFS_Pi1MHz
+LINK_bbcVFS_Pi1MHz_lo=	bbcVFS_Pi1MHz_lo
+LINK_bbcVFS_Pi1MHz_hi=	bbcVFS_Pi1MHz_hi
 
 .PRECIOUS: $(addsuffix /config.inc, $(addprefix $(BUILDDIR)/, $(ROMNAMES)))
 
@@ -103,6 +130,11 @@ $(BUILDDIR)/%.rom $(BUILDDIR)/%.dbg: \
 		$(addprefix $(BUILDDIR)/${ROMNAME}/, $(addsuffix .o, ${OBJS_${ROMNAME}})) \
 		$(addprefix linkscripts/, $(addsuffix .lnk.cfg, ${LINK_${ROMNAME}}))
 	$(LD) $(LDFLAGS) --dbgfile $(basename $@).dbg -C $(filter %.lnk.cfg, $^) -o $@ -m $(basename $@).map $(filter %.o, $^)
+	@if grep -q '^SELF_LOAD' $(BUILDDIR)/$(ROMNAME)/config.inc; then \
+		python3 $(SCRIPTS)/lzpack.py copy $@ $(BUILDDIR)/$(ROMNAME)_hi.rom $(basename $@).dbg OVL_Reset SL_Sig 16 && \
+		python3 $(SCRIPTS)/lzpack.py embed $@ $(BUILDDIR)/$(ROMNAME)_hi.rom $(basename $@).dbg SL_Blob || { rm -f $@; exit 1; }; fi
+	@if [ -n "$(LDIMG_$(ROMNAME))" ]; then \
+		python3 $(SCRIPTS)/lzpack.py embed $(BUILDDIR)/$(LDIMG_$(ROMNAME)).rom $@ $(basename $@).dbg SL_Blob || { rm -f $@; exit 1; }; fi
 	$(SCRIPTS)/ca65lstupdate.pl $(basename $@).dbg $(BUILDDIR)/$(ROMNAME)
 
 $(BUILDDIR)/%.noi: $(BUILDDIR)/%.dbg

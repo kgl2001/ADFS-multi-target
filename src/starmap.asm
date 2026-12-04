@@ -5,7 +5,11 @@
 
 		.export starMAP
 
+.ifdef SWRAM_SPLIT
+		.segment "OVL_MISC2"			; *MAP is in an overlay (OVL.asm)
+.else
 		.segment "starMAP"
+.endif
 
 
 
@@ -15,7 +19,11 @@ starMAP:	jsr	L92A8
 		.byte	"Address :  Length", $8D
 		ldx	#$00
 LA0A9:		cpx	WKSP_ADFS_100_FSM_S1 + $FE
+.ifdef SWRAM_SPLIT
+		beq	LA0E2_rts
+.else
 		beq	LA091
+.endif
 		inx
 		inx
 		inx
@@ -61,4 +69,6 @@ LA0CB:		dex
 .else
 		bne	LA0A9
 .endif
-
+.ifdef SWRAM_SPLIT
+LA0E2_rts:	rts
+.endif

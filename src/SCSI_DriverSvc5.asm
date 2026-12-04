@@ -2,6 +2,7 @@
 		.include "os.inc"
 		.include "workspace.inc"
 		.include "hardware.inc"
+		.include "ovl.inc"
 
 		.export Svc5_IRQ
 .ifndef HD_SCSI_VFS
@@ -31,7 +32,7 @@ LAB9B:
 		pha
 .endif
 		lda	#$00
-		sta	SCSI_IRQEN
+		HAR	sta, SCSI_IRQEN
 .ifdef USE65C12
 		lda	#ADFS_FLAGS_ENSURING
 		trb	ZP_ADFS_FLAGS			; Clear 'files being ensured'
@@ -40,15 +41,19 @@ LAB9B:
 		clc					; ; and #ADFS_FLAGS_ENSURING EOR &FF
 		rol	ZP_ADFS_FLAGS
 .endif
-		lda	SCSI_DATA
+		HAR	lda, SCSI_DATA
 .ifdef HD_SCSI_VFS
 		jsr	SCSI_WaitforReq_noCLI
 .else
 		jsr	SCSI_WaitforReq
 .endif
-		ora	SCSI_DATA			; Get SCSI result
+		HAR	ora, SCSI_DATA			; Get SCSI result
 		sta	WKSP_ADFS_331			; Save for error handler later
+.ifdef SWRAM_SPLIT
+		jmp	Svc5_Claim			; Restore Y,X, claim call (OVL.asm)
+.else
 		jmp	L9DB4				; Restore Y,X, claim call
+.endif
 
 .ifndef HD_SCSI_VFS
 ; Check for data loss
@@ -60,7 +65,11 @@ LABB4:		lda	WKSP_ADFS_331			; Get SCSI result from IRQ handler
 		sta	WKSP_ADFS_331			; Clear the flag
 		ldx	WKSP_ADFS_2D4			; Get channel being used
 		jsr	GenerateErrorSuffX				; Generate 'Data lost' error with X=channel
+.if .def(SWRAM_SPLIT) && .def(SCSI_MAP)			; (room for the drive mapping)
+		ERRUP	$CA, "Data lost, channel"
+.else
 		.byte	$CA				; ERR=202
 		.byte	"Data lost, channel"
 		.byte	$00
+.endif
 .endif

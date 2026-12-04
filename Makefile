@@ -25,7 +25,19 @@ ROMNAMES= 	masIDE \
 		elkSCSI_hog \
 		elkSCSI_mince \
 		elkIDE_hog \
-		masVFS_Pi1MHz
+		masVFS_Pi1MHz \
+		bbcVFS_Pi1MHz_lo \
+		bbcVFS_Pi1MHz_hi \
+		bbcSCSI_ID \
+		masSCSI_ID \
+		masSCSI_HA \
+		masSCSI_SM \
+		bbcADFS_SR \
+		bbcADFS_SRID \
+		bbcADFS_SRHA \
+		bbcADFS_SRSM \
+		masSCSI_SM_LD \
+		masSCSI_HA_LD
 
 
 ROMS=$(addsuffix .rom, $(addprefix $(BUILDDIR)/, $(ROMNAMES)))
@@ -34,9 +46,66 @@ TARGETS = $(BUILDDIR)/ $(ROMS) $(BUILDDIR)/adfsroms.ssd
 
 all:: roms ssd compares
 
-roms: $(ROMS)
+# The Model B + IntegraB VFS is two ROMs (bbcVFS_Pi1MHz_lo/_hi, see
+# src/configs/bbcVFS_Pi1MHz_lo.inc).  Copies are also made under their release
+# names, without an extension, so they can go straight onto a file server.
+# Keep VFSIB in step with VERBASE in the bbcVFS_Pi1MHz configs.
+VFSIB=VFS202IB
+VFSIB_ROMS=$(BUILDDIR)/$(VFSIB)LO $(BUILDDIR)/$(VFSIB)HI
+
+# ADFS split over two sideways banks (src/OVL.asm): one link makes both images,
+# the upper one as build/<name>_hi.rom.  Release names as for VFS.
+ADFSSR_ROMS=$(BUILDDIR)/ADFS130SRR $(BUILDDIR)/ADFS130SR $(BUILDDIR)/ADFS13SIDR $(BUILDDIR)/ADFS13SID \
+	$(BUILDDIR)/ADFS13SHAR $(BUILDDIR)/ADFS13SHA \
+	$(BUILDDIR)/ADFS13SSMR $(BUILDDIR)/ADFS13SSM \
+	$(BUILDDIR)/masSM_LDR $(BUILDDIR)/masHA_LDR
+
+roms: $(ROMS) $(VFSIB_ROMS) $(ADFSSR_ROMS)
+
+# check the overlay rules of the split ADFS builds (needs python3)
+check: roms
+	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SR.dbg
+	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SRID.dbg
+	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SRHA.dbg
+	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SRSM.dbg
+
+$(BUILDDIR)/ADFS130SRR: $(BUILDDIR)/bbcADFS_SR.rom
+	cp $< $@
+$(BUILDDIR)/ADFS130SR: $(BUILDDIR)/bbcADFS_SR.rom
+	cp $(BUILDDIR)/bbcADFS_SR_hi.rom $@
+$(BUILDDIR)/ADFS13SIDR: $(BUILDDIR)/bbcADFS_SRID.rom
+	cp $< $@
+$(BUILDDIR)/ADFS13SID: $(BUILDDIR)/bbcADFS_SRID.rom
+	cp $(BUILDDIR)/bbcADFS_SRID_hi.rom $@
+$(BUILDDIR)/ADFS13SHAR: $(BUILDDIR)/bbcADFS_SRHA.rom
+	cp $< $@
+$(BUILDDIR)/ADFS13SHA: $(BUILDDIR)/bbcADFS_SRHA.rom
+	cp $(BUILDDIR)/bbcADFS_SRHA_hi.rom $@
+$(BUILDDIR)/ADFS13SSMR: $(BUILDDIR)/bbcADFS_SRSM.rom
+	cp $< $@
+$(BUILDDIR)/ADFS13SSM: $(BUILDDIR)/bbcADFS_SRSM.rom
+	cp $(BUILDDIR)/bbcADFS_SRSM_hi.rom $@
+
+$(BUILDDIR)/masSM_LDR: $(BUILDDIR)/masSCSI_SM_LD.rom
+	cp $< $@
+$(BUILDDIR)/masHA_LDR: $(BUILDDIR)/masSCSI_HA_LD.rom
+	cp $< $@
+
+$(BUILDDIR)/$(VFSIB)LO: $(BUILDDIR)/bbcVFS_Pi1MHz_lo.rom
+	cp $< $@
+$(BUILDDIR)/$(VFSIB)HI: $(BUILDDIR)/bbcVFS_Pi1MHz_hi.rom
+	cp $< $@
 
 .PHONY: FORCE
+
+# a loader ROM (src/SWRLoad.asm) carries its image's header and a packed copy
+# of it: always rebuild it, after the image
+$(BUILDDIR)/masSCSI_SM_LD.rom: $(BUILDDIR)/masSCSI_SM.rom FORCE
+	rm -f $(BUILDDIR)/masSCSI_SM_LD/SWRLoad.o $(BUILDDIR)/masSCSI_SM_LD.rom
+	make -C src ROMNAME=masSCSI_SM_LD
+$(BUILDDIR)/masSCSI_HA_LD.rom: $(BUILDDIR)/masSCSI_HA.rom FORCE
+	rm -f $(BUILDDIR)/masSCSI_HA_LD/SWRLoad.o $(BUILDDIR)/masSCSI_HA_LD.rom
+	make -C src ROMNAME=masSCSI_HA_LD
 
 $(BUILDDIR)/%.rom: FORCE
 	make -C src ROMNAME=${*}
@@ -185,6 +254,7 @@ compares/new/Hoglet13x/ELK130E.da.s:compares/new/elkSCSI_mince.da.s
 clean: $(addprefix clean-, $(ROMNAMES))
 	-rm $(COMPARES)
 	-rm $(BUILDDIR)/adfsroms.ssd
+	-rm $(VFSIB_ROMS)
 
 clean-%:
 	make -C src clean ROMNAME=${*}

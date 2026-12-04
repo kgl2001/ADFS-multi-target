@@ -5,6 +5,9 @@
 
 		.export HD_Command
 		.export CommandDone
+.ifdef SCSI_IDS
+		.export SCSI_ReturnA
+.endif
 
 		.segment "hd_driver_1"
 
@@ -44,10 +47,20 @@ HD_Command:
 .ifdef HD_SCSI_VFS
 		cmp	#$FF
 		bne	@sk1
+.ifdef USE65C12
 		inc	A
+.else				; NMOS: A was #$FF
+		lda	#$00
+.endif
 @sk1:
 .endif
 		sta	WKSP_ADFS_333_LASTACCDRV
+.ifdef SCSI_IDS
+		and	#$1F				; LUN 0 (the drive is the SCSI ID)
+.ifdef SCSI_MAP
+		ora	HA_LUN				; ...or the drive's mapped LUN
+.endif
+.endif
 		jmp	L814C				; Send rest of command block
 ;;
 L814A:		lda	($B0),Y				; Get a command block byte
@@ -98,14 +111,14 @@ L817C:		jsr	SCSI_WaitforReq			; Check SCSI status
 		eor	#$FF
 	.endif
  .endif
-		sta	SCSI_DATA			; Write to SCSI data port
+		HAR	sta, SCSI_DATA			; Write to SCSI data port
 .if .def(USE65C12) && (!.def(HD_SCSI_VFS))
 		bra	L8193				; Jump to update address
 .else
 		bcc	L8193				; Jump to update address
 .endif
 ;;
-L818E:		lda	SCSI_DATA			; Read byte from SCSI data port
+L818E:		HAR	lda, SCSI_DATA			; Read byte from SCSI data port
 		sta	($B2),Y				; Store byte in memory
 L8193:		iny					; Point to next byte
 		bne	L817C				; Loop for 256 bytes
@@ -119,14 +132,14 @@ L819B:		bcs	L81A5				; Jump for Tube read
 		eor	#$FF
 	.endif
  .endif
-		sta	SCSI_DATA			; Write byte to SCSI data port
+		HAR	sta, SCSI_DATA			; Write byte to SCSI data port
 .if .def(USE65C12) && (!.def(HD_SCSI_VFS))
 		bra	L817C				; Loop for next byte
 .else
 		bcc	L817C				; Loop for next byte
 .endif
 ;;
-L81A5:		lda	SCSI_DATA			; Get byte from SCSI data port
+L81A5:		HAR	lda, SCSI_DATA			; Get byte from SCSI data port
 		sta	TUBEIO				; Write to Tube
 .if .def(USE65C12) && (!.def(HD_SCSI_VFS))
 		bra	L817C				; Loop for next byte
@@ -137,14 +150,14 @@ L81A5:		lda	SCSI_DATA			; Get byte from SCSI data port
 CommandDone:						; L81AD
 		jsr	TubeRelease			; Release Tube and restore screen
 L81B0:		jsr	SCSI_WaitforReq			; Wait for SCSI data ready
-		lda	SCSI_DATA			; Get result byte
+		HAR	lda, SCSI_DATA			; Get result byte
 		jsr	SCSI_WaitforReq			; Wait for SCSI data ready
 		tay					; Save result
 		jsr	SCSI_GetStatus			; Get SCSI status
 		and	#$01
 		beq	L81B0				; Loop to try to get result again
 		tya					; Get result back
-		ldx	SCSI_DATA				; Get second result byte
+		HAR	ldx, SCSI_DATA				; Get second result byte
 		beq	L81CA				; OK, jump to return result
 		jmp	L82A5				; Return result=&7F
 ;;
@@ -154,6 +167,7 @@ L81CA:		tax					; Save result in X
 		jmp	SCSI_RequestSense		; Get status from SCSI and return it
 ;;
 L81D2:		lda	#$00				; A=0 - OK
+SCSI_ReturnA:
 L81D4:		ldx	$B0				; Restore XY pointer
 		ldy	$B1
 .ifdef HD_SCSI_VFS
@@ -178,7 +192,7 @@ L81E8:		lda	($B2),Y
 		eor	#$FF
 	.endif
  .endif
-		sta	SCSI_DATA
+		HAR	sta, SCSI_DATA
 		iny
 		bne	L81E8
 		inc	$B3
@@ -192,7 +206,7 @@ L81F4:
 .ifdef HD_SCSI_VFS
 		jsr	SCSI_WaitforReq
 .endif
-		lda	SCSI_DATA
+		HAR	lda, SCSI_DATA
 		sta	($B2),Y
 		iny
 		bne	L81F4
@@ -239,7 +253,7 @@ L8233:
 		eor	#$FF
 	.endif
  .endif
-		sta	SCSI_DATA			; Write to SCSI data
+		HAR	sta, SCSI_DATA			; Write to SCSI data
 		iny
 		bne	L8233
 		jsr	L8200
@@ -261,7 +275,7 @@ L824B:
 		nop
 		nop
 .endif
-		lda	SCSI_DATA			; Read SCSI data
+		HAR	lda, SCSI_DATA			; Read SCSI data
 		sta	TUBEIO				; Write to Tube
 		iny
 		bne	L824B
@@ -276,6 +290,29 @@ L824B:
 ;; Read result from SCSI and return it as a result
 ;; -----------------------------------------------
 SCSI_RequestSense:
+.ifdef SCSI_MAP
+		lda	WKSP_ADFS_333_LASTACCDRV	; Select the drive (and its LUN)
+		jsr	SCSI_StartCommand		; Set SCSI to command mode, returns Y=0
+		lda	#$03
+		tax
+		tay
+		jsr	SCSI_send_byteA			; Send &03 to SCSI
+		lda	HA_LUN
+		jsr	SCSI_send_byteA			; Send LUN to SCSI
+L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+		dey
+		bpl	L826F				; Send 4 zeros: sends &03 ll &00 &00 &00 &00
+.elseif .def(SCSI_IDS)
+		lda	WKSP_ADFS_333_LASTACCDRV	; Select the drive's SCSI ID
+		jsr	SCSI_StartCommand		; Set SCSI to command mode, returns Y=0
+		lda	#$03
+		tax
+		ldy	#$04
+		jsr	SCSI_send_byteA			; Send &03 to SCSI, returns A=0
+L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+		dey
+		bpl	L826F				; Send 5 zeros: sends &03 &00 &00 &00 &00 &00 (LUN 0)
+.else
 		jsr	SCSI_StartCommand		; Set SCSI to command mode, returns Y=0
 		lda	#$03
 		tax
@@ -287,8 +324,9 @@ SCSI_RequestSense:
 L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		dey
 		bpl	L826F				; Send 4 zeros: sends &03 dd &00 &00 &00 &00
+.endif
 L8275:		jsr	SCSI_WaitforReq			; Wait for SCSI
-		lda	SCSI_DATA			; Get byte from SCSI
+		HAR	lda, SCSI_DATA			; Get byte from SCSI
 		sta	WKSP_ADFS_2D0_ERR_SECTOR,X	; Store in error block
 		dex
 		bpl	L8275				; Loop to fetch four bytes, err, sec.hi, sec.mid, sec.lo
@@ -305,9 +343,9 @@ VFS_L823F:
 .endif
 		jsr	SCSI_WaitforReq			; Wait for SCSI
 		ldx	WKSP_ADFS_2D3_ERR_CODE		; Get returned error number
-		lda	SCSI_DATA			; Get a byte from SCSI
+		HAR	lda, SCSI_DATA			; Get a byte from SCSI
 		jsr	SCSI_WaitforReq			; Wait for SCSI
-		ldy	SCSI_DATA			; Get another byte from SCSI
+		HAR	ldy, SCSI_DATA			; Get another byte from SCSI
 		bne	L82A5				; Second byte is non-zero, jump to return &7F
 		and	#$02				; Test bit 1 of first byte
 		bne	L82A5				; If set, jump to return &7F

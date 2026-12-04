@@ -78,6 +78,286 @@ So far this has only been tested on a DataCentre IDE adaptor with a Compact Flas
 This is an experimental build for the Blitter board using the "Auto-Hazel" feature. Currently
 only the SCSI driver is built
 
+## VFS 2.02ib - Pi1MHz VFS for a Model B with an IntegraB
+
+The Pi1MHz VFS (masVFS_Pi1MHz) built for a BBC Model B with an IntegraB board, so that
+BBC Domesday can run on it. Plain 6502 code, split over two 16K sideways RAM banks:
+VFS202IBLO (the filing system, bbcVFS_Pi1MHz_lo) in any bank x and VFS202IBHI (video
+commands, mouse and trackerball, bbcVFS_Pi1MHz_hi) in bank x+1. Each half keeps its
+workspace in its own bank, so VFS does not raise PAGE. Both banks must be write-enabled
+RAM, and Domesday needs banks 4-7 for itself.
+
+It includes the Tube host code, for machines with no DNFS/DFS to provide it. Domesday also
+needs a Graphics Extension ROM (patched to work in IntegraB shadow modes) and IBOS in
+OSMODE 1.
+
+See src/configs/bbcVFS_Pi1MHz_lo.inc for why this is built from the Master code, and how
+that is adapted for the Model B.
+
+*HELP shows a revision after the version, e.g. "Videodisc FS 2.02ib r2":
+- r1: first release.
+- r2: the lower half holds &B0 in its workspace byte ?(&DF0+ROM) - its private page, in
+  its own bank (&80-&BF: workspace in sideways ROM space, so PAGE isn't raised) - instead
+  of &F0, which means workspace in Hazel, which a Model B doesn't have. The upper half
+  already held &BC.
+
+## Version numbers of the new builds
+
+The two digits after the point can't express these variants without clashing with
+other people's builds. In the scheme described in src/adfs.asm (after JGH), the last
+digit's top three bits are the driver type, as a number: 000 SCSI, 001 IDE, 010
+Dossytronics SCSI2, 011 MMC, 100 drivers in a parallel ROM (Dave Hitchens' builds); 101-111
+would make the digit 10-15, so can't be used. So these builds keep the base version (1.30,
+or 150 on the Master) and are marked by letters after it, in the version text only. The
+binary version at &8008 stays the BCD of the last two digits (&30, &50). The text form is
+X.YZ(comments)(space)(rN).
+
+Whether ADFS raises PAGE is shown by its workspace byte ?(&DF0+ROM): &00-&3F workspace in
+main memory, &40-&7F disabled, &80-&BF hidden in sideways ROM space, &C0-&FF Hazel. The
+split builds (sr) hold &BF there: their private page, &BF00 in their own bank.
+
+| Letters | Meaning
+|---------|------------------------------------------------------------------------------
+| sr      | split over two sideways banks, workspace in sideways RAM; doesn't raise PAGE
+| id      | hard drives at SCSI IDs 0-3, LUN 0, rather than LUNs 0-3 of SCSI ID 0
+| ha      | one hard drive per SCSI host adaptor (&FC40, &FC44, &FC48, &FC4C), at ID 0, LUN 0
+| sm      | each hard drive mapped to any adaptor, SCSI ID and LUN with *SCSIMAP
+
+*HELP adds a revision, as in JGH's "1.33r23": the number and letters say what the ROM is,
+and the revision which release of it, e.g. "Advanced DFS 1.30srid r3". All these builds
+share one revision number (ADFS_REVISION in src/adfs.asm), and each release is tagged in
+git.
+
+- r1: first release.
+- r2: split builds hold &BF in ?(&DF0+ROM), not &3F (which claimed workspace at &3F00 in
+  main memory); this also fixes *COMPACT <SP> <LP> giving 'Bad compact' for start pages
+  below &40. The single-ROM builds only change their revision text.
+- r3: split builds: the ROM installs its RAM image at reset if it isn't present, and
+  the two can be in any banks (see "Self-loading" below). r2 and r3 don't mix:
+  an r2 RAM image rejects an r3 ROM ("No ADFS overlays"), and an r3 ROM won't install
+  its RAM image while an r2 one is present. Use a matching ROM and RAM image.
+  The single-ROM builds only change their revision text; the Master ones (150ha, 150sm)
+  also get loader ROMs (see "Self-loading" below).
+
+| Build        | Version text | *HELP          | &8008
+|--------------|--------------|----------------|------
+| bbcSCSI_ID   | 1.30id       | 1.30id r3      | &30
+| masSCSI_ID   | 150id        | 1.50id r3      | &50
+| bbcADFS_SR   | 1.30sr       | 1.30sr r3      | &30
+| bbcADFS_SRID | 1.30srid     | 1.30srid r3    | &30
+| bbcADFS_SRHA | 1.30srha     | 1.30srha r3    | &30
+| masSCSI_HA   | 150ha        | 1.50ha r3      | &50
+| bbcADFS_SRSM | 1.30srsm     | 1.30srsm r3    | &30
+| masSCSI_SM   | 150sm        | 1.50sm r3      | &50
+
+These four builds also set up the extended vectors differently. The original code
+writes the ROM number into every byte of its table that is &FF, so a filing system
+routine whose address had an &FF byte (e.g. &A5FF) got a wrong vector; that happened to
+OSGBPB while these builds were being made. The table now holds just the addresses.
+
+## SCSI drives at SCSI IDs - ADFS 1.30id (BBC) and 150id (Master)
+
+bbcSCSI_ID and masSCSI_ID are ADFS 1.30 and 1.50 with hard drive n at SCSI ID n, LUN 0,
+instead of LUN n of an ACB-4000 type controller at SCSI ID 0. This is for SCSI drives that
+have their own controller, and for SCSI2SD, BlueSCSI and the like. It's the SCSI_IDS
+option in the SCSI driver. With the floppy drivers, hard drives are 0-3, at SCSI IDs 0-3.
+
+- Selecting an ID with nothing there times out after about 120ms, and the access fails
+  with 'Not found' (error &25, as the ACB-4000 gives for a missing LUN). It's tried twice,
+  not 16 times like other errors, so a missing drive costs under half a second (43cs
+  measured for *MOUNT). *BYE parks drives 3 to 0 once each.
+- The LUN bits are cleared in every command (CDB byte 1), and Request Sense is sent to the
+  failing drive's ID.
+- To make room, these builds also leave out some padding, an unreachable floppy routine and
+  the hidden "and Hugo." text (TRIM_PADDING), and TRIM_REDUNDANT's redundant code. That
+  includes the check for the cursor right key at BREAK in bbcSCSI_ID: A+BREAK and F+BREAK
+  still work. On the Master the SCSI selection code is at the end of the ROM, to keep the
+  *HELP strings within one page.
+
+## ADFS 1.30sr / 1.30srid - ADFS that doesn't raise PAGE, for a Model B with sideways RAM
+
+bbcADFS_SR is ADFS 1.30 (floppy and SCSI) split over two sideways banks so that it keeps
+all its workspace in sideways RAM, and PAGE stays at &E00. Other filing systems still
+raise PAGE as usual. bbcADFS_SRID is the same with SCSI_IDS. One link makes both images
+of each:
+
+| Part  | File                          | Release name  | Contents
+|-------|-------------------------------|---------------|-----------------------------------
+| lower | bbcADFS_SR.rom                | ADFS130SRR    | the filing system and its workspace
+| upper | bbcADFS_SR_hi.rom             | ADFS130SR     | overlays, and a packed copy of the RAM image
+| lower | bbcADFS_SRID.rom              | ADFS13SIDR    | as above, SCSI IDs
+| upper | bbcADFS_SRID_hi.rom           | ADFS13SID     |
+| lower | bbcADFS_SRHA.rom              | ADFS13SHAR    | as above, one drive per host adaptor
+| upper | bbcADFS_SRHA_hi.rom           | ADFS13SHA     |
+| lower | bbcADFS_SRSM.rom              | ADFS13SSMR    | as above, drive mapping (*SCSIMAP)
+| upper | bbcADFS_SRSM_hi.rom           | ADFS13SSM     |
+
+Each build is a ROM and a RAM image. The ROM (overlays, and a packed copy of the RAM image)
+has the plain release name: from r3 it's the only file most people need. The RAM image (the
+filing system itself, which runs from sideways RAM) ends in R. In the source they're the
+lower bank (bbcADFS_*.rom, the RAM image) and the upper bank (bbcADFS_*_hi.rom, the ROM).
+(Below, "bank x" is the RAM image's bank, and "bank x+1" the ROM's; since r3 they can be
+any two banks, though the bank directly above is still the usual place.)
+
+- The RAM image's bank must be write-enabled sideways RAM; if it isn't, ADFS switches
+  itself off. The ROM can be in a ROM socket or sideways RAM. The RAM image needn't be
+  loaded at all: the ROM installs it at reset (see "Self-loading" below), so the ROM is
+  all most people need; the RAM image is there for reloading by hand (an upgrade, or a
+  clean copy with the default *SCSIMAP settings).
+  Nothing in it is IntegraB-specific.
+- Battery-backed sideways RAM (IntegraB, IFEL boards) keeps ADFS, and *SCSIMAP settings,
+  over power-off. A 32K FRAM (e.g. FM18W08, which has the 62256 static RAM pinout) does the
+  same without a battery, and holds both banks x and x+1: fit it as a 32K RAM, with the
+  same socket mods (R/W and the upper address lines). FRAM is fast enough for a sideways
+  slot, but reads wear it as well as writes, so use a current part rated for around 10^14
+  cycles rather than an old low-endurance one.
+- Unlike the split VFS, the two don't call each other: almost all ADFS code uses the
+  workspace, which the upper bank can't see. Instead, the filing system calls (OSFILE,
+  OSFIND, OSARGS, OSBGET/OSBPUT), the disc drivers and the service calls stay in bank x,
+  and the rest (the *command dispatcher and most commands, OSGBPB, *RUN, *CAT/*EX/*INFO,
+  *HELP, *OPT, OSWORD &70-&73, and most error messages) is kept in bank x+1. Each of those
+  parts is copied into a 768-byte area at the top of bank x's code when it's used. See
+  src/OVL.asm.
+- A *command takes about 45ms longer, for loading the dispatcher and then the command.
+  Loading and saving, and reading and writing open files, run at the same speed as 1.30.
+- Without bank x+1, files can still be loaded, saved and read (BREAK still mounts the
+  boot drive, and other drives can be named in file names, e.g. ":1.FILE"). But the
+  current drive and directory can't be changed, because *MOUNT, *DIR and the other
+  *commands all go through the command dispatcher, which is an overlay: they, and
+  OSGBPB, give "No ADFS overlays". *HELP ADFS shows nothing, and other errors keep
+  their numbers but have no message. ADFS looks for its ROM at every BREAK (in the bank
+  the ROM gave it at service call 1), and treats
+  it as missing if its entry in the MOS ROM type table is 0, so *UNPLUG on it (IBOS, or
+  any utility that clears the entry) takes effect from the next BREAK, as for any ROM.
+- Floppy transfers to the workspace are by NMI. In case an interrupt routine in another
+  ROM has its bank paged in when the NMI comes, the NMI routine pages bank x in for each
+  byte (13 cycles more, about 30 cycles from DRQ to the data access, out of 64).
+
+scripts/ovlcheck.py checks the overlay rules from ld65's debug file; `make check` runs it.
+
+## ADFS 1.30srha - one hard drive per SCSI host adaptor (Model B, sideways RAM)
+
+bbcADFS_SRHA is 1.30sr for up to four SCSI host adaptors, each at its own address: hard
+drive n is the device at SCSI ID 0, LUN 0 on the adaptor at &FC40+4n:
+
+| Drive | Adaptor
+|-------|---------
+| 0     | &FC40-&FC43
+| 1     | &FC44-&FC47
+| 2     | &FC48-&FC4B
+| 3     | &FC4C-&FC4F
+
+Other IDs and LUNs on each adaptor aren't used. Floppies are drives 4-7 as usual. This is
+for mixing, say, a real SCSI disc on one adaptor with a Pi1MHz BeebSCSI on another (its
+address is set with `Harddisc_addr` in the Pi1MHz configuration; BeebSCSI0 is the image
+it gives at ID 0).
+
+- Every instruction that addresses the adaptor is written `HAR op, reg` (in
+  includes/hardware.inc). In this build the macro also lists the address of each one's
+  operand (segment HA_SITES), and SCSI_UseHA rewrites their low bytes when a command
+  goes to a different adaptor from the last one. So the build has to run from sideways
+  RAM, as the split builds do anyway; the transfer loops are unchanged.
+- Before each selection ADFS checks that the adaptor is there (the data register test it
+  uses at BREAK). A drive with no adaptor gives 'Not found' straight away; one whose
+  adaptor is there but with nothing at ID 0 gets the usual selection timeout.
+- At BREAK ADFS looks for any of the four adaptors. As with 1.30srid, if there's nothing
+  at drive 0, use CTRL-F-BREAK (or *MOUNT another drive).
+- To make room in bank x, a few small routines used only by overlays have a copy in each
+  overlay that uses them, the *HELP banner moved into its overlay, and two more error
+  messages moved to bank x+1.
+
+masSCSI_HA (150ha) is the same for the Master, as a single 16K ROM. Master ADFS already
+keeps its workspace in its own RAM, so it doesn't need splitting, but to make room it
+has no floppy drivers: drives 4-7 give 'Not found'. Load it into sideways RAM (banks
+4-7); run from ROM it can't change its adaptor addresses, so only drive 0 (&FC40) works.
+
+## ADFS 1.30srsm / 150sm - drive mapping with *SCSIMAP
+
+bbcADFS_SRSM (Model B, split, as 1.30srha) and masSCSI_SM (Master, single ROM, no floppy,
+as 150ha) let each hard drive 0-3 be any host adaptor (&FC40, &FC44, &FC48, &FC4C), SCSI
+ID (0-7) and LUN (0-7):
+
+    *SCSIMAP                    show the mapping
+    *SCSIMAP <Drv> <Adr> <ID> <LUN>
+                                <Adr> is the adaptor: 0-3 for &FC40, &FC44, &FC48, &FC4C
+    *SCSIMAP 2 0 0 1            drive 2 = LUN 1 of SCSI ID 0 on the adaptor at &FC40
+
+As built, drive n is LUN n of SCSI ID 0 on &FC40, as in standard ADFS, so with no
+*SCSIMAP it works like 1.30 (or 1.50) with an ACB-4000 type controller or BeebSCSI.
+With the mapping, one build covers the original LUN layout, drives at SCSI IDs, two
+controllers with two LUNs each, one drive per adaptor, or any mix.
+
+- The mapping is kept in the ROM's own sideways RAM bank, so it survives BREAK, and
+  power-off too where that RAM is battery-backed (IntegraB, IFEL boards). Otherwise set it
+  in !BOOT, or *SRSAVE the configured bank.
+- *SCSIMAP dismounts the drive first, as *DISMOUNT does: its files are closed (with the
+  old mapping) and, if it was the current drive, it's forgotten. If the bank is
+  write-protected, *SCSIMAP gives 'ADFS bank read-only' and changes nothing. (The split
+  Model B build can't run with its bank write-protected anyway: its workspace is there.)
+- The drive's LUN goes in each command and in Request Sense; selection uses the mapped
+  ID, with the same 'Not found' handling as 1.30srha.
+- The Model B build makes room by also moving the 'Data lost' message to bank x+1, keeping
+  a copy of the 'Aborted' error in each overlay that uses it, checking for bank x+1 by
+  comparing version strings (so the ROM and RAM image must also be the same version), and
+  leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work).
+
+## Self-loading - the ROM installs the RAM image, and loader ROMs for the Master
+
+Each Model B split build's ROM (ADFS130SR, ADFS13SID, ADFS13SHA, ADFS13SSM) carries a
+packed copy of its RAM image, and since r3 the two can be in any banks. So with the ROM in
+EPROM, the RAM image's bank can be plain sideways RAM that loses its contents at
+power-off: no *SRLOAD, and no other filing system needed to load ADFS.
+
+- At each reset, the ROM acts on service call 1, which comes before the RAM image
+  looks for its overlays (at service call 2). It looks through the other banks for its
+  RAM image (the same version string, and the same code), and if it's there - even
+  *UNPLUGged - just tells it which bank the overlays are in.
+- If it isn't anywhere, the ROM unpacks a copy (well under a second) into the bank
+  directly below itself if that bank has no entry in the MOS ROM type table, no valid ROM
+  header and can be written to, or else into the highest other bank that qualifies, and
+  enters it in the table. The MOS offers each service call to the banks from 15 down: a
+  copy below the ROM is offered call 1 next, and a copy above it is handed the
+  call by the ROM. Either way ADFS starts as if it had been there all along, with
+  no BREAK needed.
+- Nothing is ever written over a RAM image that's already there, so *SCSIMAP settings in
+  battery-backed RAM are kept. On RAM that loses its contents, they go back to the default
+  at each power-on, so put the *SCSIMAP commands in !BOOT.
+- Battery-backed sideways RAM, where there is some, is the best place for the RAM image:
+  it's installed once and kept, with its *SCSIMAP settings.
+- With IBOS, *CONFIGURE FILE names a bank: if the RAM image ends up in some other bank,
+  configure that bank. To put the RAM image in a particular bank, *SRLOAD it there (and
+  clear any copy that was loaded elsewhere) and press BREAK: the ROM finds it.
+- If a RAM image of another revision is present (e.g. r2), the ROM does nothing,
+  and that RAM image reports "No ADFS overlays": reload it, or clear its bank, to upgrade.
+- A bank of sideways RAM holding data with no ROM header (a RAM disc, say) looks empty, so
+  it could be overwritten if it's the bank below the ROM, or the highest free one
+  when that isn't free.
+
+The Master builds that need sideways RAM (masSCSI_SM, masSCSI_HA) are single 16K images,
+so there's no ROM half to carry them. Instead there's a loader ROM for each:
+
+| File                  | Release name | Loads
+|-----------------------|--------------|-----------------------------
+| masSCSI_SM_LD.rom     | masSM_LDR    | masSCSI_SM (ADFS 150sm)
+| masSCSI_HA_LD.rom     | masHA_LDR    | masSCSI_HA (ADFS 150ha)
+
+Put the loader ROM in any bank. At the first service call after a reset, the loader looks
+for the image in every bank (even *UNPLUGged), and if there's no copy, unpacks the image into the bank directly below itself if that has no table entry, no
+valid ROM header and can be written to, or else into the highest other bank that does, and
+enters it in the table. It then clears its own table entry, so it isn't
+called again until the next reset. The MOS offers each service call to the banks from 15
+down: a copy below the loader is offered the current call next, and a copy above it (which
+the MOS has already passed) is handed the call by the loader, which returns its reply. So
+the copy sees every call of the reset, and no BREAK is needed. Unlike ZMMFS, which copies
+itself again at every power-on and CTRL-BREAK, the loader never writes over a copy that's
+already there, so *SCSIMAP settings in battery-backed RAM are kept.
+
+The packing is done after linking by scripts/lzpack.py (an LZ format with gamma-coded
+lengths, about 55-70% of the original size); src/includes/unpack.inc is the 6502 unpacker,
+shared by both. The unpacker writes to the other bank through three short routines it
+copies into main memory (the bottom of the stack page for the
+Model B ROMs, page &09 for the loaders).
+
 # Tools required
 
 [BeebAsm](https://github.com/stardot/beebasm)
@@ -87,6 +367,8 @@ only the SCSI driver is built
 [da65](https://cc65.github.io/doc/da65.html) - needed for comparisons
 
 perl 5.0 - for extracting symbols
+
+python3 - for packing the self-loading images (scripts/lzpack.py) and make check
 
 
 
@@ -100,5 +382,3 @@ perl 5.0 - for extracting symbols
 - Master MMC series of suspect nops replacing dead code?
 - Floppy NMI code might be simplified
 - Electron floppy NMI code contains a large glob or raw disassembly
-
-

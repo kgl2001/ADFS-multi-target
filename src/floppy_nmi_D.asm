@@ -22,12 +22,12 @@ LBD6E:		lda	WKSP_ADFS_2E2
 		lda	#0
 		sta	$CE
 .else ; !.def ELK_100_FLOPPY
-		sta	$0D0F
+		sta	a:NMI + NMICODE_RD_OFFS + 2	; (was $0D0F: SWRAM_SPLIT moves it)
   .ifdef USE65C12
-		stz	$0D0E
+		stz	a:NMI + NMICODE_RD_OFFS + 1
   .else
 		lda	#0
-		sta	$0D0E
+		sta	a:NMI + NMICODE_RD_OFFS + 1
   .endif
 .endif
 		jsr	LBAFA

@@ -87,6 +87,25 @@ FDC_DATA		= FDCBASE+3
 	SCSI_STATUS_BIT_BUSY	 	= $02			; 1 when SCSI bus BUSY asserted
 	SCSI_STATUS_BIT_MSG	 	= $01			; 1 when SCSI bus MSG asserted
 
+; HAR op, reg - an instruction that addresses a SCSI host adaptor register.
+; Normally just "op reg".  In the multi-adaptor build (SCSI_MULTI_HA) the
+; address of its operand is also listed in segment "HA_SITES", so that
+; SCSI_UseHA can point it at the adaptor in use (the code is in sideways RAM).
+.macro HAR op, reg
+  .ifdef SCSI_MULTI_HA			; (an unnamed label, so that cheap local
+:		op	reg			; labels around it still work)
+		.pushseg
+		.segment "HA_SITES"
+		.word	:- + 1
+		.popseg
+    .ifdef SWRAM_SPLIT
+		.assert	:- < __OVLAREA_START__, error, "HAR in an overlay can't be patched"
+    .endif
+  .else
+		op	reg
+  .endif
+.endmacro
+
 
 .elseif .def(HD_MMC_JGH) || .def(HD_MMC_HOG)
 
