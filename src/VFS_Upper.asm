@@ -48,6 +48,31 @@ VFS_N923_flag = $0923
 VFSM_Serv27:
         	php                                     ; 9363 08                       .
         	sei                                     ; 9364 78                       x
+.ifdef VFS_MODELB
+; Model B: start the mouse/video state afresh at every reset.  The code below
+; keeps that state in page 9 only while it runs, and between calls in this
+; bank's private workspace, by *exchanging* the two (swapPage9AndPrivWkspP3,
+; swap7PWSP_373_N933) - many times a second, from the 100Hz poll.  A BREAK
+; in the middle leaves them crossed: the saved copy then holds whatever was
+; in page 9, and nothing else ever puts it right (on a Master the private
+; workspace is ADFS's, which it sets up; here it is in this bank of its own),
+; so VFS could keep failing at every BREAK until the image was reloaded.  So
+; set the saved copy to what a freshly loaded image holds (zeros), except
+; the 'screen address under the pointer', which gets &FFxx: 'not drawn'.
+VFSM_N900	= $0900				; as in VFS_Mouse.asm
+VFSM_N924	= $0924				; screen address under the pointer
+VFSM_373	= $0373				; VFS_PWSKP_373_SAVE_N933
+VFSM_SAVE9	= ((VFS_UPPER_DF0 + 3) << 8) + $40		; page 9 &00-&32
+VFSM_SAVE933	= (VFS_UPPER_DF0 << 8) + VFSM_373	; &933-&93A
+		.assert VFSM_SAVE933 = VFSM_SAVE9 + $33, error, "save areas moved"
+		ldx	#VFSM_SAVE933 + 8 - VFSM_SAVE9 - 1
+		lda	#$00
+@clr:		sta	VFSM_SAVE9,X
+		dex
+		bpl	@clr
+		lda	#$FF
+		sta	VFSM_SAVE9 + (VFSM_N924 + 1 - VFSM_N900)
+.endif
 .ifdef USE65C12
         	stz     VFS_0D95_20Hz_CTDN              ; 9365 9C 95 0D                 ...
 .else

@@ -94,12 +94,17 @@ OSMODE 1.
 See src/configs/bbcVFS_Pi1MHz_lo.inc for why this is built from the Master code, and how
 that is adapted for the Model B.
 
-*HELP shows a revision after the version, e.g. "Videodisc FS 2.02ib r2":
+*HELP shows a revision after the version, e.g. "Videodisc FS 2.02ib r3":
 - r1: first release.
 - r2: the lower half holds &B0 in its workspace byte ?(&DF0+ROM) - its private page, in
   its own bank (&80-&BF: workspace in sideways ROM space, so PAGE isn't raised) - instead
   of &F0, which means workspace in Hazel, which a Model B doesn't have. The upper half
   already held &BC.
+- r3: the upper half starts its mouse/video state afresh at every reset. That state is
+  swapped between page 9 and the upper bank's private workspace many times a second (the
+  100Hz poll), and a BREAK in the middle of a swap could leave the saved copy holding
+  rubbish, which nothing put right until VFS was reloaded. Only the upper half's code
+  changes; the lower half just shows r3.
 
 ## Version numbers of the new builds
 

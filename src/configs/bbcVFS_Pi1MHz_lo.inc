@@ -68,7 +68,10 @@ VERBASE=$202		; Pi1MHz VFS: 2.00 + the Pi's mouse redirect, VDU redirect, USB mo
 ;   r2 - the lower half holds &B0 in ?(&DF0+ROM), its private page in its
 ;        own bank (&80-&BF: workspace in sideways ROM space), not &F0 (which
 ;        means Hazel, which a Model B doesn't have)
-VFS_REVISION=2
+;   r3 - the upper half starts its mouse/video state afresh at every reset,
+;        so a BREAK while that state was swapped into page 9 can't leave VFS
+;        failing until it's reloaded (VFSM_Serv27)
+VFS_REVISION=3
 
 MOUSE_REDIRECT = $FCAC ; Address of Pi mouse redirector
 
