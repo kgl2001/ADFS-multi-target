@@ -13,7 +13,7 @@
 ;*                                                                             *
 ;* Lower bank x:   &8000 core code, then the overlay area, up to &B0FF         *
 ;*                 &B100-&BEFF static workspace, &BF00 private workspace       *
-;* Upper bank:     &8000 header ("ADFS overlays r3"), the overlay images, then *
+;* Upper bank:     &8000 header ("ADFS overlay r4"), the overlay images, then  *
 ;*                 (SELF_LOAD) a packed copy of the lower bank.  Usually bank  *
 ;*                 x+1, but since r3 any bank: the upper bank tells the lower  *
 ;*                 bank where it is at each reset (SL_Service, OVL_Reset).     *
@@ -149,9 +149,17 @@ L9436:		.byte	"Exec"
 		.byte	$82				; service ROM, 6502 code
 		.byte	<(UpperCopyright-1-$8000)	; offset of the 0 before "(C)"
 		.byte	<OVL_VERSION
-UpperTitle:	.byte	"ADFS overlays r3",0		; OVL_Reset checks this title
+UpperTitle:	.byte	"ADFS overlay r4",0		; OVL_Reset checks this title
 						; (" r3": an r2 lower half rejects
-						; it, and moves the version string)
+						; it, and moves the version string.
+						; r4 is a byte shorter, so that it
+						; moves the version string again: an
+						; r3 sm lower half compares the
+						; version at r3's address, and now
+						; rejects it.  The sm builds only
+						; compare the version, so the next
+						; revision must move it again, or
+						; check the revision some other way)
 UpperTitleLen	= * - UpperTitle
 UpperVersion:	.byte	(OVL_VERSION >> 8)+'0', '.', ((OVL_VERSION & $F0) >> 4)+'0', (OVL_VERSION & $0F)+'0'
 		.byte	"sr"
@@ -362,7 +370,7 @@ OVL_Reset:	txa
 LA2EA		= HdrVersion + UpperVersionLen - 1	; ends this bank's version string
 		.assert	LA2EA = L8017, error, "version strings differ in length"
 .else
-UpperTitleCopy:	.byte	"ADFS overlays r3"
+UpperTitleCopy:	.byte	"ADFS overlay r4"
 		.export LA2EA
 LA2EA:		.byte	0				; (also *MOUNT's null string, which was in *COMPACT)
 .endif

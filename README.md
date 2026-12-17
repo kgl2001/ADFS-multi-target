@@ -143,17 +143,25 @@ git.
   its RAM image while an r2 one is present. Use a matching ROM and RAM image.
   The single-ROM builds only change their revision text; the Master ones (150ha, 150sm)
   also get loader ROMs (see "Self-loading" below).
+- r4: *SCSIMAP builds (srsm, 150sm): drives with 512-byte blocks (`*SCSIMAP ... 512`).
+  Multi-adaptor builds (srha, 150ha, srsm, 150sm): the adaptor check waits for the bus
+  to be free, so a drive that's slow to release the bus no longer causes 'Not found' or
+  'No directory'; and it can't select a drive after a selection timed out, so the other
+  drives keep working without BREAK. Split builds: the ROM's title is "ADFS overlay
+  r4" (a byte shorter), so an r3 RAM image rejects an r4 ROM ("No ADFS overlays")
+  rather than running with the wrong overlays. To upgrade, clear the RAM image's bank
+  (or reload it) and press BREAK. The other builds only change their revision text.
 
 | Build        | Version text | *HELP          | &8008
 |--------------|--------------|----------------|------
-| bbcSCSI_ID   | 1.30id       | 1.30id r3      | &30
-| masSCSI_ID   | 150id        | 1.50id r3      | &50
-| bbcADFS_SR   | 1.30sr       | 1.30sr r3      | &30
-| bbcADFS_SRID | 1.30srid     | 1.30srid r3    | &30
-| bbcADFS_SRHA | 1.30srha     | 1.30srha r3    | &30
-| masSCSI_HA   | 150ha        | 1.50ha r3      | &50
-| bbcADFS_SRSM | 1.30srsm     | 1.30srsm r3    | &30
-| masSCSI_SM   | 150sm        | 1.50sm r3      | &50
+| bbcSCSI_ID   | 1.30id       | 1.30id r4      | &30
+| masSCSI_ID   | 150id        | 1.50id r4      | &50
+| bbcADFS_SR   | 1.30sr       | 1.30sr r4      | &30
+| bbcADFS_SRID | 1.30srid     | 1.30srid r4    | &30
+| bbcADFS_SRHA | 1.30srha     | 1.30srha r4    | &30
+| masSCSI_HA   | 150ha        | 1.50ha r4      | &50
+| bbcADFS_SRSM | 1.30srsm     | 1.30srsm r4    | &30
+| masSCSI_SM   | 150sm        | 1.50sm r4      | &50
 
 These four builds also set up the extended vectors differently. The original code
 writes the ROM number into every byte of its table that is &FF, so a filing system
@@ -355,8 +363,9 @@ power-off: no *SRLOAD, and no other filing system needed to load ADFS.
 - With IBOS, *CONFIGURE FILE names a bank: if the RAM image ends up in some other bank,
   configure that bank. To put the RAM image in a particular bank, *SRLOAD it there (and
   clear any copy that was loaded elsewhere) and press BREAK: the ROM finds it.
-- If a RAM image of another revision is present (e.g. r2), the ROM does nothing,
-  and that RAM image reports "No ADFS overlays": reload it, or clear its bank, to upgrade.
+- If a RAM image of another revision is present (e.g. r3 with an r4 ROM), the ROM does
+  nothing, and that RAM image reports "No ADFS overlays": reload it, or clear its bank,
+  to upgrade.
 - A bank of sideways RAM holding data with no ROM header (a RAM disc, say) looks empty, so
   it could be overwritten if it's the bank below the ROM, or the highest free one
   when that isn't free.

@@ -230,8 +230,13 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;        mix (src/OVL.asm).  The single-ROM builds only change their
 ;        revision text (and the Master ones get loader ROMs, SWRLoad.asm).
 ;        All these builds share one revision number.
+;   r4 - *SCSIMAP builds: drives with 512-byte blocks (#7).  Multi-adaptor
+;        builds: wait for the bus to be free before the adaptor check (#9),
+;        and an adaptor check that can't select a drive while SEL is left
+;        set (#6).  Split builds: upper title "ADFS overlay r4", a byte
+;        shorter, so an r3 lower half (sm builds included) rejects it.
 .if .def(SWRAM_SPLIT) || .def(SCSI_IDS)
-ADFS_REVISION = 3
+ADFS_REVISION = 4
 .endif
 ; HA_ROOM: the split multi-adaptor build, which moves a little more into its
 ; overlays to make room for the adaptor code (see SCSI_UseHA)
