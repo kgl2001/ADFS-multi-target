@@ -8170,6 +8170,13 @@ LA10E:		lda	#$60
 LA113:		ldx	#<LA12A
 		ldy	#>LA12A				; Point to control block
 		jsr	CommandExecXY				; Do command &1B - park heads
+.if .def(SWRAM_SPLIT) || .def(SCSI_MULTI_HA)	; (no room in 1.30id, 150id)
+		beq	@parked				; Once more if it failed: a SCSI
+		ldx	#<LA12A				; drive's first command after a
+		ldy	#>LA12A				; reset gets 'unit attention', and
+		jsr	CommandExecXY			; park has no retries
+@parked:
+.endif
 		lda	WKSP_ADFS_317_CURDRV			; Get current drive
 		sec
     .endif ;!.def X_IDE_OLD
