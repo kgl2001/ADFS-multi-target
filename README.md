@@ -283,9 +283,11 @@ as 150ha) let each hard drive 0-3 be any host adaptor (&FC40, &FC44, &FC48, &FC4
 ID (0-7) and LUN (0-7):
 
     *SCSIMAP                    show the mapping
-    *SCSIMAP <Drv> <Adr> <ID> <LUN>
+    *SCSIMAP <Drv> <Adr> <ID> <LUN> (512)
                                 <Adr> is the adaptor: 0-3 for &FC40, &FC44, &FC48, &FC4C
+                                512: the drive has 512-byte blocks (256 or nothing: 256)
     *SCSIMAP 2 0 0 1            drive 2 = LUN 1 of SCSI ID 0 on the adaptor at &FC40
+    *SCSIMAP 3 1 2 0 512        drive 3 = SCSI ID 2 on &FC44, a drive with 512-byte blocks
 
 As built, drive n is LUN n of SCSI ID 0 on &FC40, as in standard ADFS, so with no
 *SCSIMAP it works like 1.30 (or 1.50) with an ACB-4000 type controller or BeebSCSI.
@@ -301,10 +303,20 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   Model B build can't run with its bank write-protected anyway: its workspace is there.)
 - The drive's LUN goes in each command and in Request Sense; selection uses the mapped
   ID, with the same 'Not found' handling as 1.30srha.
+- Drives with 512-byte blocks (since r4): many SCSI drives can't be formatted to the
+  256-byte sectors ADFS uses. With 512 in the mapping, ADFS keeps each of its 256-byte
+  sectors in one 512-byte block, writing it to both halves and reading both halves into
+  the same page, so ADFS sector n is block n and the drive gives half its
+  space (still up to &1FFFFF sectors, 512MB). *SCSIMAP shows such drives with 512 at
+  the end. Format one with HDFORM from the BeebSCSI host adaptor utilities: it offers
+  to keep 512-byte blocks instead of a low-level format. A drive's discs aren't
+  interchangeable between the two settings. (*HELP shows the short form, to fit
+  40 columns.)
 - The Model B build makes room by also moving the 'Data lost' message to bank x+1, keeping
   a copy of the 'Aborted' error in each overlay that uses it, checking for bank x+1 by
-  comparing version strings (so the ROM and RAM image must also be the same version), and
-  leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work).
+  comparing version strings (so the ROM and RAM image must also be the same version),
+  leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work), and
+  (since r4) keeping copies of two small filename routines in the overlays that use them.
 
 ## Self-loading - the ROM installs the RAM image, and loader ROMs for the Master
 

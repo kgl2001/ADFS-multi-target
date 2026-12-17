@@ -24,4 +24,8 @@ LACCD:
 		sta	($BE),Y				; Store to buffer
 		iny
 		bne	LACCD				; Loop for 256 bytes
+.ifdef SCSI_BLK512
+		jsr	Odd512				; first half of a 512-byte block?
+		bcs	LACCD				; then read the second over it
+.endif
 LACD5:		jsr	CommandDone			; Release, get result

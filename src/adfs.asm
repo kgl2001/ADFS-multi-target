@@ -42,6 +42,9 @@
 	.endif
 	.ifdef SCSI_MAP
 		.export HA_LUN, L8017
+	.ifdef SCSI_BLK512
+		.export Odd512
+	.endif
 	.endif
 	.ifdef SCSI_IDS
 		.export SCSI_SelectA
@@ -235,6 +238,10 @@ HA_ROOM = 1
 ; SM_ROOM: and with the drive mapping (SCSI_MAP), a little more again
 .if .def(SWRAM_SPLIT) && .def(SCSI_MAP)
 SM_ROOM = 1
+.endif
+; B512_ROOM: and with 512-byte block drives (SCSI_BLK512), a little more
+.if .def(SWRAM_SPLIT) && .def(SCSI_BLK512)
+B512_ROOM = 1
 .endif
 .endif
 ;;;;; NOTE: currently the ELK_MINCE_COMPACT forces version 1.30
@@ -642,6 +649,10 @@ SCSI_SelectA:
 		tay					; (Y survives to @free)
 		lda	HA_MapLun,Y			; its LUN, for the command
 		sta	HA_LUN
+.ifdef SCSI_BLK512
+		lda	HA_Map512,Y			; &AA if it has 512-byte blocks
+		sta	HA_512
+.endif
 		lda	HA_MapHA,Y			; its adaptor
 .else
 		lsr	A
@@ -728,6 +739,25 @@ HA_MapHA:	.byte	$40, $40, $40, $40		; adaptor: low byte of &FC40+4n
 HA_MapID:	.byte	$01, $01, $01, $01		; SCSI ID, as a bit: 1 << ID
 HA_MapLun:	.byte	$00, $20, $40, $60		; LUN << 5
 HA_LUN:		.byte	$00				; LUN << 5 of the drive selected last
+.ifdef SCSI_BLK512
+; 512-byte blocks: a drive marked by *SCSIMAP's 512 option holds each ADFS
+; sector in one 512-byte block, written twice (both halves the same), so
+; ADFS still sees 256-byte sectors.  Each 256-byte page of a read or write
+; is transferred twice: the transfer loops call Odd512 at the end of each
+; page, and do the page again if it returns C=1.  On a read the second copy
+; just overwrites the first.
+HA_Map512:	.byte	$00, $00, $00, $00		; &AA: drive has 512-byte blocks
+HA_512:		.byte	$00				; the selected drive's, rotated
+; Odd512 - C=1 if the page just transferred must be done again (the first
+; half of a 512-byte block), else C=0.  HA_512 is &00 for 256-byte blocks,
+; else &AA at the start of a command, rotated one bit at each call, so the
+; answer goes 1, 0, 1, 0...  Corrupts A; keeps X, Y and V.
+Odd512:		lda	HA_512
+		cmp	#$80				; C = b7
+		rol	A				; rotate it round
+		sta	HA_512
+		rts
+.endif
 
 ; *SCSIMAP - show the mapping, or *SCSIMAP <Drv> <Adr> <ID> <LUN>
 ;   (<Adr> = adaptor 0-3; *HELP shows this as two 12-wide strings, 8 and 9)
@@ -743,7 +773,11 @@ SM_NumR:	jsr	SM_Num				; a number 0-7
 		bcs	SM_Bad
 		rts
 SM_Bad:		jsr	GenerateErrorNoSuff
+.ifdef SCSI_BLK512
+		.byte	$DC, "Syntax: SCSIMAP (<Drv> <Adr> <ID> <LUN> (512))", 0
+.else
 		.byte	$DC, "Syntax: SCSIMAP (<Drv> <Adr> <ID> <LUN>)", 0
+.endif
 SM_RO:		jsr	GenerateErrorNoSuff
 		.byte	$C9, "ADFS bank read-only", 0
 ; SM_Num - the next number on the command line, skipping spaces: C=0 and A
@@ -785,13 +819,54 @@ starSCSIMAP:	ldy	#$00
 		asl	A
 		asl	A
 		pha					; drive, adaptor, ID bit, LUN<<5
+.ifdef SCSI_BLK512
+		jsr	SM_Num				; block size: 256 (default) or 512
+		ldx	#$00
+		bcc	@num
+		bcs	@end				; none: 256
+@bad:		jmp	SM_Bad
+@num:		cmp	#$02
+		beq	@b256
+		cmp	#$05
+		bne	@bad
+		lda	($B4),Y				; 512
+		cmp	#'1'
+		bne	@bad
+		ldx	#$AA
+		lda	#'2'
+		bne	@blast
+@b256:		lda	($B4),Y				; 256
+		cmp	#'5'
+		bne	@bad
+		lda	#'6'
+@blast:		iny
+		cmp	($B4),Y
+		bne	@bad
+		iny
+@end:		jsr	SM_Num				; then nothing else on the line
+		bcc	@bad
+		lda	($B4),Y
+		cmp	#'!'
+		bcs	@bad
+		txa
+		pha					; ...and &AA for 512-byte blocks
+		tsx
+		ldy	$0105,X				; drive
+.else
 		tsx
 		ldy	$0104,X				; drive
+.endif
 		lda	HA_MapHA,Y			; can the table be changed?
 		eor	#$FF
 		sta	HA_MapHA,Y
 		cmp	HA_MapHA,Y
+.ifdef SCSI_BLK512
+		beq	:+
+		jmp	SM_RO
+:
+.else
 		bne	SM_RO
+.endif
 		eor	#$FF
 		sta	HA_MapHA,Y			; (as it was)
 		tya
@@ -802,6 +877,24 @@ starSCSIMAP:	ldy	#$00
 		asl	A
 		sta	WKSP_ADFS_26F			; drive*32, as *DISMOUNT
 		jsr	SM_Dismount			; close its files, forget it
+.ifdef SCSI_BLK512
+		tsx
+		ldy	$0105,X				; drive
+		lda	$0104,X
+		sta	HA_MapHA,Y
+		lda	$0103,X
+		sta	HA_MapID,Y
+		lda	$0102,X
+		sta	HA_MapLun,Y
+		lda	$0101,X
+		sta	HA_Map512,Y
+		txa
+		clc
+		adc	#$05
+		tax
+		txs
+		rts
+.else
 		tsx
 		ldy	$0104,X				; drive
 		lda	$0103,X
@@ -816,6 +909,7 @@ starSCSIMAP:	ldy	#$00
 		tax
 		txs
 		rts
+.endif
 ; SM_Dismount - as *DISMOUNT (starDISMOUNT), for the drive*32 in &26F
 SM_Dismount:	ldx	#$09
 @lp:		lda	WKSP_ADFS_3AC_CH_FLAGS,X	; close its files
@@ -885,6 +979,16 @@ SM_List:	ldy	#$00
 		lsr	A
 		ora	#'0'
 		jsr	OSWRCH
+.ifdef SCSI_BLK512
+		pla
+		pha
+		tay
+		lda	HA_Map512,Y			; 512-byte blocks?
+		beq	:+
+		jsr	L92A8
+		.byte	"  51", '2'|$80
+:
+.endif
 		jsr	OSNEWL
 		pla
 		tay
@@ -2971,6 +3075,10 @@ L8BB5:		sta	($B2),Y				; Store byte to I/O
 L8BB7:		dex					; Decrement byte count
 L8BB8:		iny					; Next byte to fetch
 		bne	L8BA2				; Loop for all 256 bytes
+.ifdef SCSI_BLK512
+		jsr	Odd512				; first half of a 512-byte block?
+		bcs	L8BA2				; then read (and ignore) the second
+.endif
 .endif
 ;;
 .ifdef HD_MMC_HOG						; TODO: Check this is correct/needed
@@ -4393,6 +4501,17 @@ L93CC:		lda	#<WKSP_ADFS_405_DIR_START	; Point directory pointer to start of dire
 		rts
 
 		OVL	"OVL_CAT"
+.ifdef B512_ROOM
+L9478:		ldy	#$00				; Caller may need this
+		lda	($B4),Y				; Get first character of filename
+		cmp	#$21
+		bcs	@dir
+		ldx	WKSP_ADFS_317_CURDRV			; Get current drive
+		inx					; If &FF, no directory loaded
+		bne	@rts
+@dir:		jmp	L9486
+@rts:		rts
+.endif
 ;;
 ;; FSC 5 - *CAT
 ;; ============
@@ -4504,6 +4623,7 @@ L946A:		cmp	#'@'				; '@' - current directory
 L9476:		tya					; Exit with A=&00, EQ for '^' or '@'
 L9477:		rts					; Exit with Y=0, EQ if '^' or '@' found
 ;;
+.ifndef B512_ROOM				; (B512_ROOM: in OVL_CAT, its only user)
 L9478:		ldy	#$00				; Caller may need this
 		lda	($B4),Y				; Get first character of filename
 		cmp	#$21
@@ -4511,6 +4631,7 @@ L9478:		ldy	#$00				; Caller may need this
 		ldx	WKSP_ADFS_317_CURDRV			; Get current drive
 		inx					; If &FF, no directory loaded
 		bne	L9477
+.endif
 L9486:		jsr	L8875
 		bne	L9499
 L948B:		ldy	#$03
@@ -8466,12 +8587,12 @@ LA389:		lda	WKSP_ADFS_215_DSKOPSAV_RET,X
 .ifdef HA_ROOM				; (room for the adaptor code: a copy in each
 		OVL	"OVL_RENAME"		; overlay that uses it)
 LA394_N:
-		jsr	LA4F5
+		jsr	LA4F5_N
 		lda	$B5
 		pha
 		lda	$B4
 		pha
-		jsr	LA4F5
+		jsr	LA4F5_N
 		ldy	#$00				; Caller may need this
 		lda	($B4),Y				; Check first character of filename
 		cmp	#$20
@@ -8488,12 +8609,12 @@ LA394_N:
 		OVLEND
 		OVL	"OVL_COPY"
 LA394_C:
-		jsr	LA4F5
+		jsr	LA4F5_C
 		lda	$B5
 		pha
 		lda	$B4
 		pha
-		jsr	LA4F5
+		jsr	LA4F5_C
 		ldy	#$00				; Caller may need this
 		lda	($B4),Y				; Check first character of filename
 		cmp	#$20
@@ -8788,6 +8909,41 @@ LA4EB:		lda	WKSP_ADFS_800_DIR_BUFFER + $CC,Y
 		rts
 		OVLEND
 ;;
+.ifdef B512_ROOM				; (room for 512-byte blocks: a copy in
+						;  each overlay that uses it)
+		OVL	"OVL_RENAME"
+LA4F5_N:	ldy	#$00
+LA4F7_N:	jsr	L8743
+		beq	LA4FF_N
+LA4FC_N:	iny
+		bne	LA4F7_N
+LA4FF_N:	cmp	#$2E
+		beq	LA4FC_N
+		tya
+		clc					; &B4/5=&B4/5+Y
+		adc	$B4
+		sta	$B4
+		bcc	:+
+		inc	$B5
+:		jmp	LA50D				; skip spaces (in the lower bank)
+		OVLEND
+		OVL	"OVL_COPY"
+LA4F5_C:	ldy	#$00
+LA4F7_C:	jsr	L8743
+		beq	LA4FF_C
+LA4FC_C:	iny
+		bne	LA4F7_C
+LA4FF_C:	cmp	#$2E
+		beq	LA4FC_C
+		tya
+		clc					; &B4/5=&B4/5+Y
+		adc	$B4
+		sta	$B4
+		bcc	:+
+		inc	$B5
+:		jmp	LA50D				; skip spaces (in the lower bank)
+		OVLEND
+.else
 LA4F5:		ldy	#$00
 LA4F7:		jsr	L8743
 		beq	LA4FF
@@ -8801,6 +8957,9 @@ LA4FF:		cmp	#$2E
 		sta	$B4
 		bcc	LA50D
 		inc	$B5
+LA4F5_N		= LA4F5				; (for the overlays' copies of LA394)
+LA4F5_C		= LA4F5
+.endif
 ;;
 LA50D:
 		ldy	#$00
