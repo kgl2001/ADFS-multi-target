@@ -264,7 +264,12 @@ it gives at ID 0).
   RAM, as the split builds do anyway; the transfer loops are unchanged.
 - Before each selection ADFS checks that the adaptor is there (the data register test it
   uses at BREAK). A drive with no adaptor gives 'Not found' straight away; one whose
-  adaptor is there but with nothing at ID 0 gets the usual selection timeout.
+  adaptor is there but with nothing at ID 0 gets the usual selection timeout. Since r4
+  it first waits (up to about 6ms) for the bus to be free: a drive that's slow to let go
+  of the bus after a command was still driving the data lines, so the test failed and
+  the next command (often the part-sector read at the end of a file load) gave 'Not
+  found', 'No directory' or a confused directory. This applies to all four multi-adaptor
+  builds (srha, 150ha, srsm, 150sm).
 - At BREAK ADFS looks for any of the four adaptors. As with 1.30srid, if there's nothing
   at drive 0, use CTRL-F-BREAK (or *MOUNT another drive).
 - To make room in bank x, a few small routines used only by overlays have a copy in each

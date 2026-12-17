@@ -25,5 +25,6 @@ SWRAM_SPLIT	:=	1		; see src/OVL.asm
 SELF_LOAD	:=	1		; bank x+1 restores an empty bank x at reset
 SCSI_IDS	:=	1		; select by ID, with a timeout; LUN 0
 SCSI_MULTI_HA	:=	1		; ...ID 0 on adaptor n (see SCSI_SelectA)
+HA_FREEFIRST	:=	1		; ...waits for bus free before the adaptor check
 
 .endif

@@ -13,6 +13,7 @@ TARGETOS		:=	3		; 3=Master
 HD_SCSI		:=	1		; SCSI drivers
 SCSI_IDS	:=	1		; select by ID, with a timeout; LUN 0
 SCSI_MULTI_HA	:=	1		; ...ID 0 on adaptor n (see SCSI_SelectA)
+HA_FREEFIRST	:=	1		; ...waits for bus free before the adaptor check
 TRIM_REDUNDANT	:=	1
 TRIM_PADDING	:=	1
 ;

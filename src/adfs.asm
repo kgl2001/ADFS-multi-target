@@ -664,16 +664,35 @@ SCSI_SelectA:
 .ifndef SWRAM_SPLIT
 		bne	@none				; (running from ROM: see SCSI_UseHA)
 .endif
+.ifdef HA_FREEFIRST
+; Wait for the bus to be free before the loopback test: a drive that's slow
+; to let go of the bus after a command (still driving the data lines) would
+; otherwise fail it, and look like no adaptor.  At most 256 polls (~6ms), so
+; an empty address can't hang here; then the test decides as before.
+		ldx	#$00				; (X is saved above)
+@free:		jsr	SCSI_GetStatus			; Wait until the bus is free
+		and	#$02
+		beq	@det
+		dex
+		bne	@free
+@det:		jsr	HA_Detect			; adaptor there?
+		bne	@none
+.else
 		jsr	HA_Detect			; adaptor there?
 		bne	@none
 @free:		jsr	SCSI_GetStatus			; Wait until the bus is free
 		and	#$02
 		bne	@free				; leaves A=0
+.endif
 .ifdef SCSI_MAP
 		lda	HA_MapID,Y			; its SCSI ID, as a bit
 		ldy	#$00				; 256 tries
 .else
+.ifdef HA_FREEFIRST
+		ldy	#$00				; 256 tries
+.else
 		tay					; Y=0: 256 tries
+.endif
 		lda	#$01				; ID 0
 .endif
 		HAR	sta, SCSI_DATA			; Target ID on the data bus
