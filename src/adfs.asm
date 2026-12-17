@@ -44,6 +44,9 @@
 		.export HA_LUN, L8017
 	.ifdef SCSI_BLK512
 		.export Odd512
+.ifdef SCSI_TRACE
+		.export Trace, TraceRes
+.endif
 	.endif
 	.endif
 	.ifdef SCSI_IDS
@@ -634,6 +637,9 @@ SCSI_StartCommand:
 ; selects ID 0.  Returns Y=0, X preserved, C=1 if the device answered, C=0 and
 ; A=&25 if there's no adaptor or the device didn't answer within about 120ms.
 SCSI_SelectA:
+.ifdef SCSI_TRACE
+		jsr	Trace				; (debug: the drive byte)
+.endif
 		stx	@x+1				; (code is in sideways RAM)
 .ifndef FLOPPY
 		cmp	#$80				; drives 4-7: no such drive
@@ -776,6 +782,25 @@ Odd512:		lda	HA_512
 		rol	A				; rotate it round
 		sta	HA_512
 		rts
+.ifdef SCSI_TRACE
+; Trace - debug builds: log A in a 256-byte ring at &0A00 (pointer &09FF).
+; Keeps A, X, Y and flags.  Logged: the drive byte at each selection, each
+; command byte, the memory page after each page of an I/O transfer, and
+; &FF then the result as each command ends.
+Trace:		php
+		stx	$09FE
+		ldx	$09FF
+		sta	$0A00,X
+		inc	$09FF
+		ldx	$09FE
+		plp
+		rts
+TraceRes:	pha					; &FF, then the result in A
+		lda	#$FF
+		jsr	Trace
+		pla
+		jmp	Trace
+.endif
 .endif
 
 ; *SCSIMAP - show the mapping, or *SCSIMAP <Drv> <Adr> <ID> <LUN>
@@ -1021,6 +1046,9 @@ SM_List:	ldy	#$00
 ; SCSI_SelectA - select SCSI ID (b5-b7 of A).  Returns Y=0, X preserved,
 ; C=1 if the device answered, C=0 and A=&25 if it didn't within about 120ms.
 SCSI_SelectA:
+.ifdef SCSI_TRACE
+		jsr	Trace				; (debug: the drive byte)
+.endif
 		lsr	A				; Drive number in b5-b7...
 		lsr	A
 		lsr	A
@@ -1490,6 +1518,9 @@ SCSI_send_byteA:
 	.endif
  .endif
 		HAR	sta, SCSI_DATA
+.ifdef SCSI_TRACE
+		jsr	Trace				; (debug: each command byte)
+.endif
 		lda	#$00				; Return Ok
 		rts
 L8349:		pla					; Drop return address
@@ -8024,7 +8055,7 @@ LA091:		rts
 ;; FSC 8 - OSCLI being processed
 ;; =============================
 LA0DC:
-.ifndef HD_SCSI_VFS
+.if (!.def(HD_SCSI_VFS)) && (!.def(SCSI_TRACE))	; (debug builds: no room)
   .if TARGETOS > 1
 		ldx	WKSP_ADFS_2D9
   .else

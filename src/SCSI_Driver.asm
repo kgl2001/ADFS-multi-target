@@ -169,6 +169,9 @@ L81CA:		tax					; Save result in X
 L81D2:		lda	#$00				; A=0 - OK
 SCSI_ReturnA:
 L81D4:
+.ifdef SCSI_TRACE
+		jsr	TraceRes			; (debug: &FF, then the result)
+.endif
 		ldx	$B0				; Restore XY pointer
 		ldy	$B1
 .ifdef HD_SCSI_VFS

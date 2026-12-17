@@ -405,6 +405,14 @@ Model B ROMs, page &09 for the loaders).
   so a packing fault can't produce a ROM that installs a bad copy.
 - To pack an image by hand: `python3 scripts/lzpack.py pack <16K image> <out>`.
 
+For fault finding, the *SCSIMAP Model B build can log its SCSI commands: add
+`SCSI_TRACE := 1` to src/configs/bbcADFS_SRSM.inc and build. Each command goes into a
+256-byte ring at &0A00 in main memory (the RS423/cassette input buffer; the next
+position is at &09FF): the drive byte at selection, each command byte, then &FF and the
+result. A failed selection shows as the drive byte then FF 25. To make room this build
+leaves out the 'Compaction recommended' message, so it's for debugging only; never
+release one.
+
 # Tools required
 
 [cc65](https://cc65.github.io/) - ca65 and ld65, the assembler and linker (V2.19 used)
