@@ -5721,16 +5721,27 @@ HD_InitDetect:
 		bcs	@lp				; (none: NE)
 @rts:		rts
 ; HA_Detect - EQ if the adaptor the HAR instructions point at is there.
-; Corrupts A, X.
+; Corrupts A, X.  Its test bytes are &80 then &00, not &5A/&A5: a selection
+; that timed out leaves SEL set (only BSY or reset clears it), and each byte
+; written then selects the SCSI IDs whose bits it has set.  &00 selects no
+; one and &80 only ID 7 (the host's, normally); the next real selection's
+; BSY then clears SEL.  (&5A/&A5 selected IDs 0, 1, 3, 4 and 6.)
 HA_Detect:
   .else
 HD_InitDetectBoot:
 HD_InitDetect:
   .endif
+.ifdef SCSI_MULTI_HA
+		lda	#$80
+		jsr	L9A75
+		bne	L9A7E
+		lda	#$00
+.else
 		lda	#$5A
 		jsr	L9A75
 		bne	L9A7E
 		lda	#$A5
+.endif
 L9A75:
  .if .def(HD_SCSI_VFS)
  	.if  (!.def(HD_SCSI_VFS_NO_INVERT))

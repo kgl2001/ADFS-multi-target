@@ -270,6 +270,12 @@ it gives at ID 0).
   the next command (often the part-sector read at the end of a file load) gave 'Not
   found', 'No directory' or a confused directory. This applies to all four multi-adaptor
   builds (srha, 150ha, srsm, 150sm).
+- A selection that no drive answers leaves the adaptor's SEL line set (only the target's
+  BSY, or reset, clears it). Since r4 the adaptor check writes &80 and &00 rather than
+  &5A and &A5, so it can't select a drive while SEL is left set (&80 selects only ID 7,
+  normally the host's own), and the next real selection clears it: after 'Not found'
+  for an empty ID, the other drives on that adaptor carry on working without BREAK.
+  (Drives at ID 7 aren't supported on these builds.)
 - At BREAK ADFS looks for any of the four adaptors. As with 1.30srid, if there's nothing
   at drive 0, use CTRL-F-BREAK (or *MOUNT another drive).
 - To make room in bank x, a few small routines used only by overlays have a copy in each
