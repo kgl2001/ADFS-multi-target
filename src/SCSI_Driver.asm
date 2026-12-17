@@ -168,7 +168,11 @@ L81CA:		tax					; Save result in X
 ;;
 L81D2:		lda	#$00				; A=0 - OK
 SCSI_ReturnA:
-L81D4:		ldx	$B0				; Restore XY pointer
+L81D4:
+.ifdef SCSI_TRACE
+		jsr	TraceRes			; (debug: &FF, then the result)
+.endif
+		ldx	$B0				; Restore XY pointer
 		ldy	$B1
 .ifdef HD_SCSI_VFS
 		and	#$FF
@@ -195,11 +199,15 @@ L81E8:		lda	($B2),Y
 		HAR	sta, SCSI_DATA
 		iny
 		bne	L81E8
+.ifdef SCSI_BLK512
+		jmp	NextPage
+.else
 		inc	$B3
 .ifdef USE65C12
 		bra	L81E1
 .else
 		bvc	L81E1
+.endif
 .endif
 ;;
 L81F4:
@@ -210,14 +218,27 @@ L81F4:
 		sta	($B2),Y
 		iny
 		bne	L81F4
+.ifdef SCSI_BLK512
+NextPage:
+		jsr	Odd512				; first half of a 512-byte block?
+		bcs	:+				; then the same page again
+		inc	$B3
+:		jmp	L81E1
+.else
 		inc	$B3
 .ifdef USE65C12
 		bra	L81E1
 .else
 		bvs	L81E1
 .endif
+.endif
 ;;
-L8200:		inc	WKSP_ADFS_228
+L8200:
+.ifdef SCSI_BLK512
+		jsr	Odd512				; first half of a 512-byte block?
+		bcs	L820D				; then the same Tube address again
+.endif
+		inc	WKSP_ADFS_228
 		bne	L820D
 		inc	WKSP_ADFS_229
 		bne	L820D

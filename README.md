@@ -143,17 +143,25 @@ git.
   its RAM image while an r2 one is present. Use a matching ROM and RAM image.
   The single-ROM builds only change their revision text; the Master ones (150ha, 150sm)
   also get loader ROMs (see "Self-loading" below).
+- r4: *SCSIMAP builds (srsm, 150sm): drives with 512-byte blocks (`*SCSIMAP ... 512`).
+  Multi-adaptor builds (srha, 150ha, srsm, 150sm): the adaptor check waits for the bus
+  to be free, so a drive that's slow to release the bus no longer causes 'Not found' or
+  'No directory'; and it can't select a drive after a selection timed out, so the other
+  drives keep working without BREAK. Split builds: the ROM's title is "ADFS overlay
+  r4" (a byte shorter), so an r3 RAM image rejects an r4 ROM ("No ADFS overlays")
+  rather than running with the wrong overlays. To upgrade, clear the RAM image's bank
+  (or reload it) and press BREAK. The other builds only change their revision text.
 
 | Build        | Version text | *HELP          | &8008
 |--------------|--------------|----------------|------
-| bbcSCSI_ID   | 1.30id       | 1.30id r3      | &30
-| masSCSI_ID   | 150id        | 1.50id r3      | &50
-| bbcADFS_SR   | 1.30sr       | 1.30sr r3      | &30
-| bbcADFS_SRID | 1.30srid     | 1.30srid r3    | &30
-| bbcADFS_SRHA | 1.30srha     | 1.30srha r3    | &30
-| masSCSI_HA   | 150ha        | 1.50ha r3      | &50
-| bbcADFS_SRSM | 1.30srsm     | 1.30srsm r3    | &30
-| masSCSI_SM   | 150sm        | 1.50sm r3      | &50
+| bbcSCSI_ID   | 1.30id       | 1.30id r4      | &30
+| masSCSI_ID   | 150id        | 1.50id r4      | &50
+| bbcADFS_SR   | 1.30sr       | 1.30sr r4      | &30
+| bbcADFS_SRID | 1.30srid     | 1.30srid r4    | &30
+| bbcADFS_SRHA | 1.30srha     | 1.30srha r4    | &30
+| masSCSI_HA   | 150ha        | 1.50ha r4      | &50
+| bbcADFS_SRSM | 1.30srsm     | 1.30srsm r4    | &30
+| masSCSI_SM   | 150sm        | 1.50sm r4      | &50
 
 These four builds also set up the extended vectors differently. The original code
 writes the ROM number into every byte of its table that is &FF, so a filing system
@@ -264,7 +272,18 @@ it gives at ID 0).
   RAM, as the split builds do anyway; the transfer loops are unchanged.
 - Before each selection ADFS checks that the adaptor is there (the data register test it
   uses at BREAK). A drive with no adaptor gives 'Not found' straight away; one whose
-  adaptor is there but with nothing at ID 0 gets the usual selection timeout.
+  adaptor is there but with nothing at ID 0 gets the usual selection timeout. Since r4
+  it first waits (up to about 6ms) for the bus to be free: a drive that's slow to let go
+  of the bus after a command was still driving the data lines, so the test failed and
+  the next command (often the part-sector read at the end of a file load) gave 'Not
+  found', 'No directory' or a confused directory. This applies to all four multi-adaptor
+  builds (srha, 150ha, srsm, 150sm).
+- A selection that no drive answers leaves the adaptor's SEL line set (only the target's
+  BSY, or reset, clears it). Since r4 the adaptor check writes &80 and &00 rather than
+  &5A and &A5, so it can't select a drive while SEL is left set (&80 selects only ID 7,
+  normally the host's own), and the next real selection clears it: after 'Not found'
+  for an empty ID, the other drives on that adaptor carry on working without BREAK.
+  (Drives at ID 7 aren't supported on these builds.)
 - At BREAK ADFS looks for any of the four adaptors. As with 1.30srid, if there's nothing
   at drive 0, use CTRL-F-BREAK (or *MOUNT another drive).
 - To make room in bank x, a few small routines used only by overlays have a copy in each
@@ -283,9 +302,11 @@ as 150ha) let each hard drive 0-3 be any host adaptor (&FC40, &FC44, &FC48, &FC4
 ID (0-7) and LUN (0-7):
 
     *SCSIMAP                    show the mapping
-    *SCSIMAP <Drv> <Adr> <ID> <LUN>
+    *SCSIMAP <Drv> <Adr> <ID> <LUN> (512)
                                 <Adr> is the adaptor: 0-3 for &FC40, &FC44, &FC48, &FC4C
+                                512: the drive has 512-byte blocks (256 or nothing: 256)
     *SCSIMAP 2 0 0 1            drive 2 = LUN 1 of SCSI ID 0 on the adaptor at &FC40
+    *SCSIMAP 3 1 2 0 512        drive 3 = SCSI ID 2 on &FC44, a drive with 512-byte blocks
 
 As built, drive n is LUN n of SCSI ID 0 on &FC40, as in standard ADFS, so with no
 *SCSIMAP it works like 1.30 (or 1.50) with an ACB-4000 type controller or BeebSCSI.
@@ -301,10 +322,20 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   Model B build can't run with its bank write-protected anyway: its workspace is there.)
 - The drive's LUN goes in each command and in Request Sense; selection uses the mapped
   ID, with the same 'Not found' handling as 1.30srha.
+- Drives with 512-byte blocks (since r4): many SCSI drives can't be formatted to the
+  256-byte sectors ADFS uses. With 512 in the mapping, ADFS keeps each of its 256-byte
+  sectors in one 512-byte block, writing it to both halves and reading both halves into
+  the same page, so ADFS sector n is block n and the drive gives half its
+  space (still up to &1FFFFF sectors, 512MB). *SCSIMAP shows such drives with 512 at
+  the end. Format one with HDFORM from the BeebSCSI host adaptor utilities: it offers
+  to keep 512-byte blocks instead of a low-level format. A drive's discs aren't
+  interchangeable between the two settings. (*HELP shows the short form, to fit
+  40 columns.)
 - The Model B build makes room by also moving the 'Data lost' message to bank x+1, keeping
   a copy of the 'Aborted' error in each overlay that uses it, checking for bank x+1 by
-  comparing version strings (so the ROM and RAM image must also be the same version), and
-  leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work).
+  comparing version strings (so the ROM and RAM image must also be the same version),
+  leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work), and
+  (since r4) keeping copies of two small filename routines in the overlays that use them.
 
 ## Self-loading - the ROM installs the RAM image, and loader ROMs for the Master
 
@@ -332,8 +363,9 @@ power-off: no *SRLOAD, and no other filing system needed to load ADFS.
 - With IBOS, *CONFIGURE FILE names a bank: if the RAM image ends up in some other bank,
   configure that bank. To put the RAM image in a particular bank, *SRLOAD it there (and
   clear any copy that was loaded elsewhere) and press BREAK: the ROM finds it.
-- If a RAM image of another revision is present (e.g. r2), the ROM does nothing,
-  and that RAM image reports "No ADFS overlays": reload it, or clear its bank, to upgrade.
+- If a RAM image of another revision is present (e.g. r3 with an r4 ROM), the ROM does
+  nothing, and that RAM image reports "No ADFS overlays": reload it, or clear its bank,
+  to upgrade.
 - A bank of sideways RAM holding data with no ROM header (a RAM disc, say) looks empty, so
   it could be overwritten if it's the bank below the ROM, or the highest free one
   when that isn't free.
@@ -387,6 +419,14 @@ Model B ROMs, page &09 for the loaders).
   sizes. It also unpacks what it packed and compares it with the original before writing,
   so a packing fault can't produce a ROM that installs a bad copy.
 - To pack an image by hand: `python3 scripts/lzpack.py pack <16K image> <out>`.
+
+For fault finding, the *SCSIMAP Model B build can log its SCSI commands: add
+`SCSI_TRACE := 1` to src/configs/bbcADFS_SRSM.inc and build. Each command goes into a
+256-byte ring at &0A00 in main memory (the RS423/cassette input buffer; the next
+position is at &09FF): the drive byte at selection, each command byte, then &FF and the
+result. A failed selection shows as the drive byte then FF 25. To make room this build
+leaves out the 'Compaction recommended' message, so it's for debugging only; never
+release one.
 
 # Tools required
 

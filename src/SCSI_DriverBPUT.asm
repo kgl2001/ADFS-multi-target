@@ -30,6 +30,10 @@ LAB76:		lda	($BC),Y				; Get byte from buffer
 		HAR	sta, SCSI_DATA			; Send to hard drive
 		iny
 		bne	LAB76				; Loop for 256 bytes
+.ifdef SCSI_BLK512
+		jsr	Odd512				; first half of a 512-byte block?
+		bcs	LAB76				; then send the page again
+.endif
 .ifdef USE65C12
 		lda	#ADFS_FLAGS_ENSURING
 		tsb	ZP_ADFS_FLAGS			; set 'files being updated' bit

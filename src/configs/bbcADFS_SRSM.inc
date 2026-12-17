@@ -25,5 +25,7 @@ SELF_LOAD	:=	1		; bank x+1 restores an empty bank x at reset
 SCSI_IDS	:=	1		; select by ID, with a timeout
 SCSI_MULTI_HA	:=	1		; up to four host adaptors
 SCSI_MAP	:=	1		; ...and the *SCSIMAP drive mapping
+HA_FREEFIRST	:=	1		; ...waits for bus free before the adaptor check
+SCSI_BLK512	:=	1		; ...which can mark drives with 512-byte blocks
 
 .endif
