@@ -168,6 +168,35 @@ writes the ROM number into every byte of its table that is &FF, so a filing syst
 routine whose address had an &FF byte (e.g. &A5FF) got a wrong vector; that happened to
 OSGBPB while these builds were being made. The table now holds just the addresses.
 
+## Check a new SCSI drive's sector size before ADFS uses it
+
+ADFS expects 256-byte sectors. Its SCSI read loop has no byte count: it stores whatever
+the drive sends until the drive stops. A drive with bigger sectors sends more than ADFS
+asked for, and the extra is written past the end of the buffer. The free space map is
+read first, and its buffer is followed by ADFS's own workspace (the current drive, the
+current directory and library, and more). So reading such a drive overwrites that
+workspace: with zeros from a blank drive, or with the drive's data. Later operations
+can then go to the wrong place, including another drive. This applies to every build,
+and to any access that reads the drive: *MOUNT, *CAT :n, or the reading of drive 0 at
+BREAK. (See issue #12.)
+
+Most SCSI hard drives come formatted with 512-byte sectors. So before giving a new
+drive a drive number, check its sector size with HDSCAN or SCSIDIAG (BeebSCSI host
+adaptor utilities), then either:
+
+- low-level format it to 256-byte sectors with HDFORM (any build), or
+- in the *SCSIMAP builds (r4 and later), map it with `512` at the end of its *SCSIMAP
+  line, and prepare it with HDFORM, keeping 512-byte sectors.
+
+A drive formatted that way must always be used with the same setting: a 512-byte drive
+mapped without `512`, or moved to a build without *SCSIMAP, overflows the same way.
+Drives with larger sectors (1024 or 2048 bytes, such as CD-ROMs) can't be used by ADFS
+at all. If a drive was mounted by mistake, press CTRL-BREAK before writing anything.
+
+A drive with 256-byte sectors that hasn't been prepared for ADFS is safe: ADFS reports
+'Broken directory', and *FREE (which always shows the current drive) shows nonsense,
+until HDFORM is run on it.
+
 ## SCSI drives at SCSI IDs - ADFS 1.30id (BBC) and 150id (Master)
 
 bbcSCSI_ID and masSCSI_ID are ADFS 1.30 and 1.50 with hard drive n at SCSI ID n, LUN 0,
@@ -329,7 +358,8 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   space (still up to &1FFFFF sectors, 512MB). *SCSIMAP shows such drives with 512 at
   the end. Format one with HDFORM from the BeebSCSI host adaptor utilities: it offers
   to keep 512-byte blocks instead of a low-level format. A drive's discs aren't
-  interchangeable between the two settings. (*HELP shows the short form, to fit
+  interchangeable between the two settings, and a 512-byte drive mapped without 512
+  overwrites ADFS's workspace (see "Check a new SCSI drive's sector size" above). (*HELP shows the short form, to fit
   40 columns.)
 - The Model B build makes room by also moving the 'Data lost' message to bank x+1, keeping
   a copy of the 'Aborted' error in each overlay that uses it, checking for bank x+1 by
