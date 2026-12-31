@@ -638,6 +638,10 @@ SCSI_StartCommand:
 		pla
 		pla
 		sty	ZP_ADFS_RETRY_CTDN		; (Y=0) one more try at most
+.ifdef TRIM_SHARED
+		.export	SCSI_TxaReturnA			; (SCSI_Driver.asm)
+.endif
+SCSI_TxaReturnA:
 		txa					; (SCSI_ReturnA restores X, Y)
 		jmp	SCSI_ReturnA
 
@@ -1228,9 +1232,13 @@ L80D7:
 ; A SCSI-2 drive gives extended sense: error &70, with the sense key where
 ; ADFS keeps the sector's middle byte. Key 2 (not ready) after *BYE or a
 ; reset means the drive is stopped or still spinning up: send it START UNIT
-; (the *MOUNT unpark block), which only returns once the drive is up to
-; speed, then retry as usual (#13). A drive that can't start fails the
-; START at once, so the retries still run out quickly.
+; (the *MOUNT unpark block), which normally only returns once the drive is
+; up to speed, then retry (#13). Then pause about 1.2s (the not-ready pause
+; below, which Escape ends) before the retry: a drive that has only just been
+; powered on can still be testing itself, and refuses the START or returns
+; from it at once, so without the pause the 16 retries ran out in a moment.
+; With it they cover about 20s, which is also how long a dead drive takes to
+; give its error.
 		cmp	#$70
 		bne	@nr
 		ldx	WKSP_ADFS_2D0_ERR_SECTOR+1	; sense key
@@ -1247,6 +1255,8 @@ L80D7:
 		sta	$B1
 		pla
 		sta	$B0
+		ldy	#$03				; pause 3 x 256 x 256 loops, then
+		bne	L80C8				; retry (A, X: any count)
 @nr:
 .endif
 		cmp	#$40				; Result=Write protected?
@@ -2154,7 +2164,7 @@ L8617:		lda	WKSP_ADFS_234,Y
 		bne	L8617
 		lda	WKSP_ADFS_100_FSM_S1 + $FE	; Point to end of FSM
 		adc	#$02				; Add 3 (2+Cy) to point to next entry
-		sta	WKSP_ADFS_100_FSM_S1 + $FE	; Update pointer to end of FSM
+L862E:		sta	WKSP_ADFS_100_FSM_S1 + $FE	; Update pointer to end of FSM
 L8631:		rts
 ;;
 .endif	; !.def(HD_SCSI_VFS)
@@ -2306,8 +2316,12 @@ L8706:		cpx	WKSP_ADFS_100_FSM_S1 + $FE
 		bne	L8706
 L871A:		lda	WKSP_ADFS_100_FSM_S1 + $FE
 		sbc	#$03
+.ifdef TRIM_SHARED
+		jmp	L862E				; store it and return
+.else
 		sta	WKSP_ADFS_100_FSM_S1 + $FE
 		rts
+.endif
 ;;
 L8723:		ldx	$B3
 		inx
@@ -6868,6 +6882,9 @@ L9C9B:
 		ldx	L9A8F-1,Y			; Get low byte of boot command address
 		ldy	#>L9A8F				; Get high byte of boot command address
 		jsr	OSCLI				; Do *Load/*Run/*Exec
+.ifdef TRIM_SHARED
+		.export	restoreROMandY_A0rts		; (SCSI_DriverSvc5.asm)
+.endif
 restoreROMandY_A0rts:					; L9CA8
 		ldx	ZP_MOS_CURROM			; Restore ROM number
   .ifdef USE65C12
@@ -9629,6 +9646,9 @@ LA7B0:		lda	$0103,X
 		sta	$0101,X
 		lda	#>(LA7D4-1)
 		sta	$0102,X				; Change return address to LA7D4
+.ifdef TRIM_SHARED
+		jmp	LA7E7				; (pull and return, as there)
+.else
 .ifdef USE65C12
 		plx
 		ply
@@ -9642,6 +9662,7 @@ LA7B0:		lda	$0103,X
 .endif
 		plp
 		rts
+.endif
 ;;
 LA7C9:		ldx	#$78
 		txa
@@ -10116,6 +10137,9 @@ LAA16:		ldx	ZP_ADFS_C3_SAVE_X
 		sbc	$02,X
 		lda	WKSP_ADFS_334_CH_EXT_H,Y
 		sbc	$03,X
+.ifdef TRIM_SHARED				; (the same code is at LA9FF)
+		bcs	LA9FF
+.else
 		bcc	LAA48
 		lda	$00,X
 		sta	WKSP_ADFS_37A_CH_PTR_L,Y
@@ -10126,6 +10150,7 @@ LAA16:		ldx	ZP_ADFS_C3_SAVE_X
 		lda	$03,X
 		sta	WKSP_ADFS_35C_CH_PTR_H,Y
 		jmp	LA9D0
+.endif
 
 ;;
 LAA48:		jsr	ReloadFSMandDIR_ThenBRK
@@ -11643,6 +11668,9 @@ LB5B5:		pla
 		ldx	#<L8831				; Point to control block to load FSM
 		ldy	#>L8831
 		jsr	L82AE
+.ifdef TRIM_SHARED
+		.export	LB5C2				; (OVL.asm: pull Y, X and return)
+.endif
 LB5C2:
 .ifdef USE65C12
 		ply

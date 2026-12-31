@@ -13,6 +13,9 @@
 		.export LBF6F
 		.export XA_DIV16_TO_YA
 
+.ifdef TRIM_SHARED
+		.export	NOERR				; (SCSI_Driver.asm)
+.endif
 		.segment "floppy_nmi_D"
 
 ;;
@@ -258,7 +261,11 @@ LBEAA:		lda	NMIVARS_SECTORS_THIS_TRACK
 		and	#FDCSIDE
 		beq	LBEC7
 		ldx	#$00
+.ifdef TRIM_SHARED
+		beq	LBEFD				; (always)
+.else
 		jmp	LBEFD
+.endif
 ;;
 LBEC7:		lda	#$FF
 		sta	$A3

@@ -17,9 +17,11 @@ __CONFIG_INC__:
 
 TARGETOS		:=	1		; 1=BBC B (also B+)
 FLOPPY		:=	1		; Floppy drivers
+FLOPPY_TIMEOUT	:=	1		; a floppy command gives up after 5s ('Not found')
 HD_SCSI		:=	1		; SCSI drivers
 TRIM_REDUNDANT	:=	1
 TRIM_PADDING	:=	1
+TRIM_SHARED	:=	1		; share duplicated code (see the TRIM_SHARED blocks)
 SWRAM_SPLIT	:=	1		; see src/OVL.asm
 SELF_LOAD	:=	1		; bank x+1 restores an empty bank x at reset
 SCSI_IDS	:=	1		; drives 0-3 = SCSI IDs 0-3, LUN 0

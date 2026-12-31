@@ -351,6 +351,12 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   Model B build can't run with its bank write-protected anyway: its workspace is there.)
 - The drive's LUN goes in each command and in Request Sense; selection uses the mapped
   ID, with the same 'Not found' handling as 1.30srha.
+- A SCSI-2 drive that's stopped (after *BYE) or still spinning up after power-on reports
+  'not ready' (Disc error 70 at :0/0002xx, the sense key in the middle byte). ADFS then
+  sends it START UNIT, which normally waits until the drive is up to speed, and pauses
+  about 1.2s before each retry (Escape ends the pause), so the 16 retries cover about
+  20s: enough for a drive that has only just been powered on and is still testing itself,
+  which refuses the START or doesn't wait. A dead drive gives its error after those 20s.
 - Drives with 512-byte blocks (since r4): many SCSI drives can't be formatted to the
   256-byte sectors ADFS uses. With 512 in the mapping, ADFS keeps each of its 256-byte
   sectors in one 512-byte block, writing it to both halves and reading both halves into
@@ -366,6 +372,28 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   comparing version strings (so the ROM and RAM image must also be the same version),
   leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work), and
   (since r4) keeping copies of two small filename routines in the overlays that use them.
+
+## No floppy drive: a timeout instead of a hang (the Model B split builds)
+
+With no floppy drive connected (or a drive that gives no index pulses without a disc),
+the 1770 never finishes spinning the motor up, so the command never ends and ADFS waits
+for ever: at BREAK on a Master configured DIR with no hard drive, or at the first access
+to a floppy drive (with no hard drive, drive 0 is floppy drive 0). Acorn's ADFS 1.30 and
+1.50 do the same, and *CONFIGURE NODIR only avoids it at BREAK.
+
+In the Model B split builds (1.30sr, srid, srha, srsm: FLOPPY_TIMEOUT), each floppy
+command gives up after 5 seconds -
+longer than any real one: motor spin-up 1.2s, a restore from track 79 at the slowest
+step rate 2.4s, or five revolutions looking for a sector - and reports 'Not found', as
+for a hard drive that isn't there. ADFS's retries are stopped, and any command that
+starts within about a second of a timeout fails at once, so a whole operation (a *CAT,
+or mounting at BREAK) gives its error after one timeout; a command typed later gets the
+full 5 seconds again, in case a disc has been put in. After an error at BREAK the Master
+shows its * prompt, as it does after any disc error at BREAK. It takes 39 bytes of the
+Model B's lower bank; to make room, srid, srha and srsm also share some duplicated code
+(TRIM_SHARED, 45 bytes: the same code reached by a branch or jmp instead of a second copy,
+checked by running the same tests on the old and new ROMs and comparing the output and
+disc images). 1.30id and 150id don't have room for it.
 
 ## Self-loading - the ROM installs the RAM image, and loader ROMs for the Master
 

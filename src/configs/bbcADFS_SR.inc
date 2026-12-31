@@ -16,6 +16,7 @@ __CONFIG_INC__:
 
 TARGETOS		:=	1		; 1=BBC B (also B+)
 FLOPPY		:=	1		; Floppy drivers
+FLOPPY_TIMEOUT	:=	1		; a floppy command gives up after 5s ('Drive not ready')
 HD_SCSI		:=	1		; SCSI drivers
 TRIM_REDUNDANT	:=	1
 TRIM_PADDING	:=	1

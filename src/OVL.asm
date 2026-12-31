@@ -359,11 +359,15 @@ OVL_Reset:	txa
 		sta	$F7
 		pla
 		sta	$F6
+.ifdef TRIM_SHARED
+		jmp	LB5C2				; pull Y, X and return (adfs.asm)
+.else
 		pla
 		tay
 		pla
 		tax
 		rts
+.endif
 
 .ifdef SCSI_MAP
 		.export LA2EA				; *MOUNT's null string: the 0 that
@@ -411,10 +415,14 @@ et_lp:		txa
 		inc	$F7
 		bne	et_lp
 et_done:	txa
+.ifdef TRIM_SHARED
+		jmp	LB5C2+1				; tay, pull X and return (adfs.asm)
+.else
 		tay
 		pla
 		tax
 		rts
+.endif
 
 ;-------------------------------------------------------------------------------
 ; Stubs: the lower bank's ways into the overlays
@@ -466,12 +474,14 @@ Serv9_C:	bit	OVL_AREA
 ; The SCSI interrupt handler's way out (the same as L9DB4, which is now in the
 ; OSWORD overlay): restore Y, claim the call.
 ;-------------------------------------------------------------------------------
+.ifndef TRIM_SHARED				; (TRIM_SHARED: restoreROMandY_A0rts)
 		.export Svc5_Claim
 Svc5_Claim:	ldx	ZP_MOS_CURROM
 		pla
 		tay
 		lda	#$00
 		rts
+.endif
 
 .ifdef SELF_LOAD
 ;===============================================================================

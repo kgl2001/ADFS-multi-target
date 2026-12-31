@@ -8,6 +8,7 @@ NMI=$0D00
 ;; MOS ZP regs
 ZP_MOS_CURROM		= $F4
 ZP_MOS_ESCFLAG 		= $FF
+MOS_VSYNC_COUNT	= $0240			; decremented by the MOS at every vsync (*FX19)
 
 USERV					:=	$0200	; User vector, called by *LINE, *CODE, OSWORD >=&E0
 BRKV					:=	$0202	; The BRK vector

@@ -173,6 +173,9 @@ L81D4:
 		jsr	TraceRes			; (debug: &FF, then the result)
 .endif
 		ldx	$B0				; Restore XY pointer
+.if .def(TRIM_SHARED) && .def(FLOPPY)
+		jmp	NOERR				; ldy $B1, and #$7F, rts (floppy_nmi_D.asm)
+.else
 		ldy	$B1
 .ifdef HD_SCSI_VFS
 		and	#$FF
@@ -180,6 +183,7 @@ L81D4:
 		and	#$7F				; Lose bit 7, set EQ from result
 .endif
 		rts					; Return with result in A
+.endif
 
 ;; Not SCSI Read or Write
 ;; ----------------------
@@ -370,8 +374,12 @@ VFS_L823F:
 		bne	L82A5				; Second byte is non-zero, jump to return &7F
 		and	#$02				; Test bit 1 of first byte
 		bne	L82A5				; If set, jump to return &7F
+.ifdef TRIM_SHARED
+		jmp	SCSI_TxaReturnA			; txa, return the result (adfs.asm)
+.else
 		txa
 		jmp	L81D4				; Return returned SCSI result
+.endif
 
 L82A5:		lda	#$FF				; Result=&FF
 		jmp	L81D4				; Jump to return result
