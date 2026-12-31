@@ -70,6 +70,8 @@ OBJS_bbcADFS_SRHA=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FL
 OBJS_bbcADFS_SRSM=		OVL $(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_masSCSI_SM_LD=		SWRLoad
 OBJS_masSCSI_HA_LD=		SWRLoad
+OBJS_masSCSI_SMF=   		$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) FloppyFar
+OBJS_masSCSI_SMF_LD=		SWRLoad FloppyFar $(FLOPPY_DRIVERS)
 OBJS_bbcSCSI_AH=		$(ADFS) $(SCSI_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_bbcSCS2= 			$(ADFS) $(SCSI2_DRIVERS) 	$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
 OBJS_elkIDE=			$(ADFS) $(IDE_DRIVERS) 		$(TUBE_DRIVERS) $(STARMAP) $(FLOPPY_DRIVERS)
@@ -96,9 +98,14 @@ LINK_bbcADFS_SRHA=	bbcADFS_SRHA
 LINK_bbcADFS_SRSM=	bbcADFS_SRSM
 LINK_masSCSI_SM_LD=	swrload
 LINK_masSCSI_HA_LD=	swrload
+LINK_masSCSI_SMF=	masSCSI_SMF
+LINK_masSCSI_SMF_LD=	swrload_flp
 # loader ROMs: the image each one packs (after linking) and carries
 LDIMG_masSCSI_SM_LD=	masSCSI_SM
 LDIMG_masSCSI_HA_LD=	masSCSI_HA
+LDIMG_masSCSI_SMF_LD=	masSCSI_SMF
+# ...and where the packed image must end, if not at the end of the ROM
+LDEND_masSCSI_SMF_LD=	FarSwitch
 LINK_bbcSCSI_AH=	default
 LINK_bbcSCS2=		default
 LINK_elkIDE=		default
@@ -134,7 +141,7 @@ $(BUILDDIR)/%.rom $(BUILDDIR)/%.dbg: \
 		python3 $(SCRIPTS)/lzpack.py copy $@ $(BUILDDIR)/$(ROMNAME)_hi.rom $(basename $@).dbg OVL_Reset SL_Sig 16 && \
 		python3 $(SCRIPTS)/lzpack.py embed $@ $(BUILDDIR)/$(ROMNAME)_hi.rom $(basename $@).dbg SL_Blob || { rm -f $@; exit 1; }; fi
 	@if [ -n "$(LDIMG_$(ROMNAME))" ]; then \
-		python3 $(SCRIPTS)/lzpack.py embed $(BUILDDIR)/$(LDIMG_$(ROMNAME)).rom $@ $(basename $@).dbg SL_Blob || { rm -f $@; exit 1; }; fi
+		python3 $(SCRIPTS)/lzpack.py embed $(BUILDDIR)/$(LDIMG_$(ROMNAME)).rom $@ $(basename $@).dbg SL_Blob $(LDEND_$(ROMNAME)) || { rm -f $@; exit 1; }; fi
 	$(SCRIPTS)/ca65lstupdate.pl $(basename $@).dbg $(BUILDDIR)/$(ROMNAME)
 
 $(BUILDDIR)/%.noi: $(BUILDDIR)/%.dbg

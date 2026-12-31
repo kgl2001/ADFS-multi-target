@@ -11,6 +11,7 @@
 		.export ExecFloppyPartialSectorBuf
 		.export ExecFloppyPartialSectorBufIND
 		.export ExecFloppyWriteBPUTSectorIND
+		.export ExecFloppyWriteBPUTSector		; (FLOPPY_FAR: FloppyFar.asm)
 
 		.export LBA57
 		.export LBAFA

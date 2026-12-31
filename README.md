@@ -162,6 +162,7 @@ git.
 | masSCSI_HA   | 150ha        | 1.50ha r4      | &50
 | bbcADFS_SRSM | 1.30srsm     | 1.30srsm r4    | &30
 | masSCSI_SM   | 150sm        | 1.50sm r4      | &50
+| masSCSI_SMF  | 150smf       | 1.50smf r4     | &50
 
 These four builds also set up the extended vectors differently. The original code
 writes the ROM number into every byte of its table that is &FF, so a filing system
@@ -373,7 +374,30 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work), and
   (since r4) keeping copies of two small filename routines in the overlays that use them.
 
-## No floppy drive: a timeout instead of a hang (the Model B split builds)
+## ADFS 150smf - *SCSIMAP with floppies on the Master
+
+masSCSI_SMF (150smf) is 150sm with floppy drives 4-7 back. To make room, the floppy
+driver isn't in the ADFS image: it's in the image's loader ROM (masSMFLDR, see below),
+and ADFS calls it in the loader's bank. The loader must stay in the machine, in a ROM
+socket or a sideways RAM bank, and the image goes into a spare sideways RAM bank, so it
+takes two banks to 150sm's one; the loader also holds the packed image, so nothing is
+*SRLOADed. Everything else is as 150sm: *SCSIMAP, 512-byte drives, and the same
+drive numbers (drives 0-3 hard drives, 4-7 floppies, or 0-7 floppies with no hard drive).
+
+- On a Master all of ADFS's workspace is in HAZEL (&C000-&DFFF), which code in any
+  bank can reach, so the floppy driver runs in the loader's bank unchanged. ADFS
+  calls its four entry points through far-call stubs (src/FloppyFar.asm); the driver
+  calls nothing in ADFS but the Tube claim and release, of which the loader has its
+  own copy (src/includes/tubeclaim.inc, shared with adfs.asm).
+- The bank switch is done by code at &BF00 that is the same in both images. A disc
+  command block that ADFS keeps in its own image is copied to the stack for the call,
+  as the driver can't see ADFS's bank from its own.
+- At every reset, the loader writes its own bank number into the ADFS image (also when
+  it finds the image already there), so it can be in any bank. If 150smf is loaded some
+  other way, the hard drives work but the floppies give 'Not found'.
+- As with 150sm, *UNPLUG the built-in ADFS (bank 13 on a Master 128).
+
+## No floppy drive: a timeout instead of a hang (150smf and the Model B split builds)
 
 With no floppy drive connected (or a drive that gives no index pulses without a disc),
 the 1770 never finishes spinning the motor up, so the command never ends and ADFS waits
@@ -381,8 +405,8 @@ for ever: at BREAK on a Master configured DIR with no hard drive, or at the firs
 to a floppy drive (with no hard drive, drive 0 is floppy drive 0). Acorn's ADFS 1.30 and
 1.50 do the same, and *CONFIGURE NODIR only avoids it at BREAK.
 
-In the Model B split builds (1.30sr, srid, srha, srsm: FLOPPY_TIMEOUT), each floppy
-command gives up after 5 seconds -
+In 150smf and the Model B split builds (1.30sr, srid, srha, srsm: FLOPPY_TIMEOUT), each
+floppy command gives up after 5 seconds -
 longer than any real one: motor spin-up 1.2s, a restore from track 79 at the slowest
 step rate 2.4s, or five revolutions looking for a sector - and reports 'Not found', as
 for a hard drive that isn't there. ADFS's retries are stopped, and any command that
@@ -435,6 +459,7 @@ so there's no ROM half to carry them. Instead there's a loader ROM for each:
 |-----------------------|--------------|-----------------------------
 | masSCSI_SM_LD.rom     | masSM_LDR    | masSCSI_SM (ADFS 150sm)
 | masSCSI_HA_LD.rom     | masHA_LDR    | masSCSI_HA (ADFS 150ha)
+| masSCSI_SMF_LD.rom    | masSMFLDR    | masSCSI_SMF (ADFS 150smf), and holds its floppy driver
 
 Put the loader ROM in any bank. At the first service call after a reset, the loader looks
 for the image in every bank (even *UNPLUGged), and if there's no copy, unpacks the image into the bank directly below itself if that has no table entry, no
@@ -473,6 +498,11 @@ Model B ROMs, page &09 for the loaders).
   linking, src/Makefile runs `lzpack.py embed` to pack the image into the loader at
   SL_Blob. The image each loader carries is set by LDIMG_<name> in src/Makefile, and its
   title by LD_TITLE in src/configs/<name>.inc.
+- masSCSI_SMF_LD (masSMFLDR) also links the floppy driver, and the far-call code at
+  &BF00 (link script swrload_flp), so the packed image must end before it:
+  LDEND_masSCSI_SMF_LD in src/Makefile names the symbol it must stop at. Its config
+  repeats masSCSI_SMF's settings, which the driver is assembled with: keep the two
+  in step.
 - If a packed image doesn't fit in the space left, lzpack.py stops the build with the
   sizes. It also unpacks what it packed and compares it with the original before writing,
   so a packing fault can't produce a ROM that installs a bad copy.
