@@ -251,6 +251,12 @@ SM_ROOM = 1
 .if .def(SWRAM_SPLIT) && .def(SCSI_BLK512)
 B512_ROOM = 1
 .endif
+; NR_ROOM: and for starting a stopped SCSI-2 drive (#13), a little more
+; again: strr_YES, L8CED, LA49B and LA3CB move to their overlays, and the
+; FSC 8 message is shortened to "Compact advised"
+.if .def(SM_ROOM) && .def(HA_ROOM)
+NR_ROOM = 1
+.endif
 .endif
 ;;;;; NOTE: currently the ELK_MINCE_COMPACT forces version 1.30
 
@@ -650,13 +656,12 @@ SCSI_SelectA:
 		cmp	#$80				; drives 4-7: no such drive
 		bcs	@none				; (they'd be floppies)
 .endif
-		and	#$60				; drive 0-3, in b5-b6...
 .ifdef SCSI_MAP
-		lsr	A
-		lsr	A
-		lsr	A
-		lsr	A
-		lsr	A				; ...0-3
+		rol	A				; drive 0-3, in b5-b6 (b7=0: the
+		rol	A				; floppies don't get here), to b0-b1:
+		rol	A				; the carry and sector bits go into
+		rol	A				; the bits that and #3 clears
+		and	#$03				; ...0-3
 		tay					; (Y survives to @free)
 		lda	HA_MapLun,Y			; its LUN, for the command
 		sta	HA_LUN
@@ -666,6 +671,7 @@ SCSI_SelectA:
 .endif
 		lda	HA_MapHA,Y			; its adaptor
 .else
+		and	#$60				; drive 0-3, in b5-b6...
 		lsr	A
 		lsr	A
 		lsr	A				; ...times 4
@@ -1218,6 +1224,31 @@ L80C8:		bit	ZP_MOS_ESCFLAG			; Escape pressed?
 		bne	L80C8				; Loop 25 times with Y
 ;;
 L80D7:
+.ifdef SCSI_MAP
+; A SCSI-2 drive gives extended sense: error &70, with the sense key where
+; ADFS keeps the sector's middle byte. Key 2 (not ready) after *BYE or a
+; reset means the drive is stopped or still spinning up: send it START UNIT
+; (the *MOUNT unpark block), which only returns once the drive is up to
+; speed, then retry as usual (#13). A drive that can't start fails the
+; START at once, so the retries still run out quickly.
+		cmp	#$70
+		bne	@nr
+		ldx	WKSP_ADFS_2D0_ERR_SECTOR+1	; sense key
+		cpx	#$02				; not ready?
+		bne	@nr
+		lda	$B0				; keep the command's block pointer
+		pha
+		lda	$B1
+		pha
+		ldx	#<SCSICMD_UNPARK
+		ldy	#>SCSICMD_UNPARK
+		jsr	CommandExecXY			; &1B, start (no retries)
+		pla
+		sta	$B1
+		pla
+		sta	$B0
+@nr:
+.endif
 		cmp	#$40				; Result=Write protected?
 		beq	CommandExecSkStartExec		; Abort immediately
 		dec	ZP_ADFS_RETRY_CTDN		; Dec number of retries
@@ -1901,7 +1932,13 @@ OSCLIatX:						; L84D3
 		ldy	#>strExecAbbrev			; Point to *Spool or *Exec
 		jmp	OSCLI				; Jump to close via MOS
 ;;
+.ifdef NR_ROOM				; (NR_ROOM: in OVL_CAT, its only user)
+		OVL	"OVL_CAT"
 strr_YES:	.byte	$0D, "SEY"
+		OVLEND
+.else
+strr_YES:	.byte	$0D, "SEY"
+.endif
 str_Hugo:	.byte	$00, "Hugo"
 
 .ifdef HD_SCSI_VFS
@@ -3392,9 +3429,18 @@ L8CDE:		jsr	L8DC8
 		beq	L8D01
 L8CEC:		rts
 ;;
+.ifdef NR_ROOM				; (NR_ROOM: in OVL_RENAME, its only user)
+		OVL	"OVL_RENAME"
+L8CED:		jsr	L8CD4
+		bne	:+
+		jmp	L8D1B
+:		jmp	L8CF9
+		OVLEND
+.else
 L8CED:		jsr	L8CD4
 		beq	L8D1B
 		bne	L8CF9
+.endif
 L8CF4:		jsr	L8CD4
 		beq	L8D12
 L8CF9:		ldy	#$00
@@ -8082,7 +8128,11 @@ LA0DC:
 		cpx	#$E1
 		bcc	LA091				; If FSM not filling up, exit
 		jsr	L92A8				; Print message
+.ifdef NR_ROOM				; (NR_ROOM: shorter, for room)
+		.byte	"Compact advised", $8D
+.else
 		.byte	"Compaction recommended", $8D
+.endif
 .endif
 LA102:		rts
 
@@ -8670,7 +8720,12 @@ LA394_N:
 		lda	($B4),Y				; Check first character of filename
 		cmp	#$20
 		bcc	:+
+.ifdef NR_ROOM				; (NR_ROOM: its own copy of LA3CB)
+		jsr	ReloadFSMandDIR_ThenBRK
+		ERRUP	$FE, "Bad command"
+.else
 		jmp	LA3CB
+.endif
 :
 		pla
 		sta	$B4
@@ -8692,7 +8747,12 @@ LA394_C:
 		lda	($B4),Y				; Check first character of filename
 		cmp	#$20
 		bcc	:+
+.ifdef NR_ROOM				; (NR_ROOM: its own copy of LA3CB)
+		jsr	ReloadFSMandDIR_ThenBRK
+		ERRUP	$FE, "Bad command"
+.else
 		jmp	LA3CB
+.endif
 :
 		pla
 		sta	$B4
@@ -8730,7 +8790,12 @@ LA3B5:
 		jsr	LA4B1
 .endif
 .ifdef SWRAM_SPLIT
+.ifdef NR_ROOM				; (NR_ROOM: its own copy of LA3CB)
+		jsr	ReloadFSMandDIR_ThenBRK
+		ERRUP	$FE, "Bad command"
+.else
 		jmp	LA3CB
+.endif
 .endif
 		OVLEND
 .if TARGETOS > 1
@@ -8744,6 +8809,7 @@ LA3B5:
 		jmp	jmpIndFSCV				; Pass on to FSC to call libfs
 .endif
 ;;
+.ifndef NR_ROOM				; (NR_ROOM: a copy in each overlay using it)
 LA3CB:		jsr	ReloadFSMandDIR_ThenBRK				; Generate error
 .ifdef SWRAM_SPLIT
 		ERRUP	$FE, "Bad command"
@@ -8751,6 +8817,7 @@ LA3CB:		jsr	ReloadFSMandDIR_ThenBRK				; Generate error
 		.byte	$FE				; ERR=254
 		.byte	"Bad command"
 		.byte	$00
+.endif
 .endif
 		OVL	"OVL_RUN"
 ;;
@@ -8875,11 +8942,15 @@ LA492:		lda	WKSP_ADFS_314,Y			; Copy CURRENT to LIB
 		sta	WKSP_ADFS_318,Y
 		dey
 		bpl	LA492
-.ifdef SWRAM_SPLIT
+.ifdef NR_ROOM
+		jmp	L89D8				; (LA49B: not needed with NR_ROOM)
+.elseif .def(SWRAM_SPLIT)
 		jmp	LA49B				; (LA49B is also used by LA49E)
 .endif
 		OVLEND
+.ifndef NR_ROOM
 LA49B:		jmp	L89D8				; Finish by loading $
+.endif
 ;;
 .ifdef HA_ROOM				; (room for the adaptor code: copies)
 		OVL	"OVL_RUN"
