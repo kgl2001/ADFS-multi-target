@@ -14,8 +14,10 @@ the top (so a 1 first).  Copies may overlap.  The unpacker stops when it has
 written 16K (at &C000).  The parse is optimal for this format.
 
     lzpack.py pack <in> <out>                 pack a 16K image, and check it
-    lzpack.py embed <image> <rom> <dbg> <sym> pack <image> into <rom> at
-                                              symbol <sym> (from ld65 --dbgfile)
+    lzpack.py embed <image> <rom> <dbg> <sym> [<end>]
+                                              pack <image> into <rom> at
+                                              symbol <sym> (from ld65 --dbgfile),
+                                              ending before symbol <end> if given
     lzpack.py copy <image> <rom> <dbg> <from> <to> <n>
                                               copy n bytes of <image> at symbol
                                               <from> into <rom> at <to>
@@ -203,15 +205,16 @@ def main():
         p = packed(a[1])
         rom = bytearray(open(a[2], 'rb').read())
         at = symbol(a[3], a[4]) - 0x8000
-        if at + len(p) > len(rom):
+        end = symbol(a[3], a[5]) - 0x8000 if len(a) > 5 else len(rom)
+        if at + len(p) > end:
             sys.exit("lzpack: %s packed is %d bytes, but only %d free in %s"
-                     % (a[1], len(p), len(rom) - at, a[2]))
-        if any(rom[at:]):
+                     % (a[1], len(p), end - at, a[2]))
+        if any(rom[at:end]):
             sys.exit("lzpack: %s isn't empty from %s" % (a[2], a[4]))
         rom[at:at + len(p)] = p
         open(a[2], 'wb').write(rom)
         print("lzpack: %s packed to %d bytes at &%04X in %s, %d bytes spare"
-              % (a[1], len(p), at + 0x8000, a[2], len(rom) - at - len(p)))
+              % (a[1], len(p), at + 0x8000, a[2], end - at - len(p)))
 
 
 if __name__ == '__main__':

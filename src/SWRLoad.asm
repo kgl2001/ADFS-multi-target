@@ -28,6 +28,10 @@
 ;*                                                                             *
 ;* The config defines LD_IMAGE (the image file, also packed into this ROM     *
 ;* after linking: see src/Makefile) and LD_TITLE.                             *
+;*                                                                             *
+;* With FLOPPY_BANK this ROM also holds ADFS's floppy driver (masSCSI_SMF_LD, *
+;* see FloppyFar.asm), and at every reset it writes its own bank number into  *
+;* the copy (FLP_BANK), whether it has just loaded it or found it there.      *
 ;*******************************************************************************
 
 		.include "config.inc"
@@ -70,7 +74,11 @@ LD_Service:	pha
 		beq	@nxt
 		stx	SL_REF
 		jsr	LD_Same
+.ifdef FLOPPY_BANK
+		bcs	LD_Found
+.else
 		bcs	LD_Done
+.endif
 		ldx	SL_REF
 @nxt:		dex
 		bpl	@find
@@ -99,6 +107,9 @@ LD_Service:	pha
 		sta	SL_REF
 		jsr	LD_Same				; (check it)
 		bcc	LD_Done
+.ifdef FLOPPY_BANK
+		jsr	LD_SetBank
+.endif
 		lda	LD_Hdr+6			; enter it in the ROM type table
 		ldx	SL_REF
 		sta	MOS_ROMTYPES,X
@@ -131,6 +142,24 @@ LD_Done:	lda	#$00				; done until the next reset
 		tax
 		pla
 		rts
+
+.ifdef FLOPPY_BANK
+; A copy is already loaded (after a BREAK, say): tell it where the floppy
+; driver is, which may have moved if this ROM has, then finish
+LD_Found:	jsr	LD_SetBank
+		jmp	LD_Done
+
+; Write this bank's number into FLP_BANK in the copy in bank SL_REF
+		.import	FLP_BANK
+LD_SetBank:	ldx	SL_REF
+		jsr	SL_Setup
+		lda	#<FLP_BANK
+		sta	SL_OUT
+		lda	#>FLP_BANK
+		sta	SL_OUT+1
+		lda	$F4
+		jmp	SL_PUT
+.endif
 
 ; Z=1 if bank X is free (no table entry, no ROM header, writable); sets
 ; SL_REF, and SL_Setup for it

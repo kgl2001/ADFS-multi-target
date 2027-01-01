@@ -16,7 +16,7 @@ HD_CommandBGETBPUTsector:
 .ifdef SCSI_IDS
 		lda	WKSP_ADFS_203,X			; Drive+sector b16-b20
 		jsr	SCSI_SelectA			; Select the drive's SCSI ID
-.if .def(SCSI_MAP) && .def(SWRAM_SPLIT)
+.if .def(SCSI_MAP) && (.def(SWRAM_SPLIT) || .def(FLOPPY_FAR))
 		bcs	:+				; (LAB5B is out of range here)
 		jmp	GenerateError			; No device there: A=&25, 'Not found'
 :

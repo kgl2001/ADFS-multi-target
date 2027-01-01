@@ -10,17 +10,21 @@ __CONFIG_INC__:
 ; chosen by patching the code's adaptor addresses (HAR in hardware.inc), so
 ; this build has to run from sideways RAM.
 ; Two images, made by one link (see src/OVL.asm):
-;   bbcADFS_SRHA.rom    (ADFS13SHAR) - the filing system and all its
+;   bbcADFS_SRHA.rom    (A130SRHAR) - the filing system and all its
 ;                     workspace; sideways RAM bank x, write-enabled
-;   bbcADFS_SRHA_hi.rom (ADFS13SHA) - the less used parts (most *commands,
+;   bbcADFS_SRHA_hi.rom (A130SRHA) - the less used parts (most *commands,
 ;                     OSGBPB, *RUN, *CAT/*EX/*INFO, *HELP, OSWORD &70-&73);
 ;                     bank x+1, RAM or ROM
 
 TARGETOS		:=	1		; 1=BBC B (also B+)
 FLOPPY		:=	1		; Floppy drivers
+FLOPPY_TIMEOUT	:=	1		; a floppy command gives up after 5s ('Not found')
 HD_SCSI		:=	1		; SCSI drivers
 TRIM_REDUNDANT	:=	1
 TRIM_PADDING	:=	1
+TRIM_SHARED	:=	1		; share duplicated code (see the TRIM_SHARED blocks)
+BOOTSTR_SEG	:=	1		; the boot strings just after the header (one page)
+SENSE_LEN4	:=	1		; REQUEST SENSE asks for 4 bytes, not 0 (SCSI-2 drives: none)
 SWRAM_SPLIT	:=	1		; see src/OVL.asm
 SELF_LOAD	:=	1		; bank x+1 restores an empty bank x at reset
 SCSI_IDS	:=	1		; select by ID, with a timeout; LUN 0

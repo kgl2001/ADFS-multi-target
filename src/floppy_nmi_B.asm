@@ -191,6 +191,7 @@ NMICODE_ROMOFFS = * - NMICODE_START - 1
 NMICODELEN = * - NMICODE_START
 
 ;;
+.ifndef FLOPPY_TIMEOUT
 FloppyWaitNMIFinish:
 		lda	$A2
 		ror	A
@@ -211,6 +212,62 @@ LBCEB:		lda	NMIVARS_FLAGS_SAVE
 		lda	#$6F				; Floppy error &2F (Abort)
 		sta	$A0
 		jmp	FloppyErrorA0or2E3
+.else
+; FLOPPY_TIMEOUT: with no drive connected (or a drive that gives no index
+; pulses) the 1770 never finishes its motor spin-up, so the command never
+; ends and this loop used to wait for ever, at BREAK or at the first disc
+; access.  Each wait now gives up after 5s (250 vsyncs, counted down by the
+; MOS at &0240 as for *FX19): longer than any real command (spin-up 1.2s, a
+; restore from track 79 at the slowest step rate 2.4s, or 5 revolutions
+; looking for a sector), and fails with floppy error &25, which ADFS reports
+; as 'Not found', as for a hard drive that isn't there.
+; One ADFS operation makes several waits (ADFS retries each command 16 times,
+; and mounting at BREAK reads several things), so after a timeout:
+; - ADFS's retries are stopped (but its last try), and
+; - any wait that starts within about a second fails at once, so the whole
+;   operation fails after one timeout.  The time is &0240, set to &FF at the
+;   timeout (a retry follows within the same vsync) and still counting down;
+;   WKSP_ADFS_2E9_FLP_TIMEOUT says it was a timeout.  A command typed later
+;   gets the full 5s again (a disc may have been put in meanwhile).
+FloppyWaitNMIFinish:
+		lda	WKSP_ADFS_2E9_FLP_TIMEOUT	; did a wait time out
+		beq	FlpArm
+		lda	MOS_VSYNC_COUNT			; ...less than ~1s ago?
+		cmp	#$CE				; (&FF down to &CE)
+		bcs	FlpTimeout			; Yes: fail at once
+FlpArm:		lda	#0
+		sta	WKSP_ADFS_2E9_FLP_TIMEOUT
+		lda	#250				; 5s
+		sta	MOS_VSYNC_COUNT
+FloppyWaitLoop:
+		lda	$A2
+		ror	A
+		bcc	LBCEB
+		rts
+;;
+LBCEB:		lda	MOS_VSYNC_COUNT
+		beq	FlpTimeout			; no drive there
+		lda	NMIVARS_FLAGS_SAVE
+		and	#ADFS_FLAGS_FSM_INCONSISTENT
+		beq	FloppyWaitLoop
+		bit	ZP_MOS_ESCFLAG
+		bpl	FloppyWaitLoop
+		lda	#$6F				; Floppy error &2F (Abort)
+		bne	FlpAbort
+FlpTimeout:	dec	MOS_VSYNC_COUNT			; (0 -> &FF: the second starts now)
+		lda	#$25				; Floppy error &25 (bad drive)
+		sta	WKSP_ADFS_2E9_FLP_TIMEOUT
+FlpAbort:		sta	$A0
+.ifdef USE65C12
+		stz	DRVSEL				; Drive control (also resets the 1770)
+		stz	ZP_ADFS_RETRY_CTDN		; no more retries but ADFS's last
+.else
+		lda	#0
+		sta	DRVSEL				; Drive control (also resets the 1770)
+		sta	ZP_ADFS_RETRY_CTDN		; no more retries but ADFS's last
+.endif
+		jmp	FloppyErrorA0or2E3
+.endif
 
 .if .def(HD_SCSI2) && .def(USE65C12)
 delay32:	jsr	delay16

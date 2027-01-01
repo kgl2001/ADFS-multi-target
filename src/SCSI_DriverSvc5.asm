@@ -50,7 +50,11 @@ LAB9B:
 		HAR	ora, SCSI_DATA			; Get SCSI result
 		sta	WKSP_ADFS_331			; Save for error handler later
 .ifdef SWRAM_SPLIT
+.ifdef TRIM_SHARED
+		jmp	restoreROMandY_A0rts		; Restore Y,X, claim call (adfs.asm)
+.else
 		jmp	Svc5_Claim			; Restore Y,X, claim call (OVL.asm)
+.endif
 .else
 		jmp	L9DB4				; Restore Y,X, claim call
 .endif

@@ -28,7 +28,7 @@ LBD31:
 
 .ifndef ELK_100_FLOPPY
 		jsr	ORA4_if_2E4_b0
-		sta	FDC_CMD				; FDC Status/Command
+LBD37:		sta	FDC_CMD				; FDC Status/Command
 .endif
 		jmp	FloppyWaitNMIFinish
 	;; TODO: this block looks to be pretty redundant!
@@ -98,6 +98,9 @@ FloppyRestTrk0:
 .endif
 		sta	$A3
 		ora	NMIVARS_FDC_CMD_STEP
+.ifdef TRIM_SHARED
+		jmp	LBD37				; sta FDC_CMD, wait (above)
+.else
 .ifndef ELK_100_FLOPPY
 		sta	FDC_CMD				; FDC Status/Command
 .endif
@@ -106,6 +109,7 @@ FloppyRestTrk0:
 		jmp	FloppyWaitNMIFinish2elk
 .else
 		jmp	FloppyWaitNMIFinish
+.endif
 .endif
 
 

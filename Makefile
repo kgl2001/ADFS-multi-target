@@ -37,7 +37,9 @@ ROMNAMES= 	masIDE \
 		bbcADFS_SRHA \
 		bbcADFS_SRSM \
 		masSCSI_SM_LD \
-		masSCSI_HA_LD
+		masSCSI_HA_LD \
+		masSCSI_SMF \
+		masSCSI_SMF_LD
 
 
 ROMS=$(addsuffix .rom, $(addprefix $(BUILDDIR)/, $(ROMNAMES)))
@@ -53,14 +55,33 @@ all:: roms ssd compares
 VFSIB=VFS202IB
 VFSIB_ROMS=$(BUILDDIR)/$(VFSIB)LO $(BUILDDIR)/$(VFSIB)HI
 
-# ADFS split over two sideways banks (src/OVL.asm): one link makes both images,
-# the upper one as build/<name>_hi.rom.  Release names as for VFS.
-ADFSSR_ROMS=$(BUILDDIR)/ADFS130SRR $(BUILDDIR)/ADFS130SR $(BUILDDIR)/ADFS13SIDR $(BUILDDIR)/ADFS13SID \
-	$(BUILDDIR)/ADFS13SHAR $(BUILDDIR)/ADFS13SHA \
-	$(BUILDDIR)/ADFS13SSMR $(BUILDDIR)/ADFS13SSM \
-	$(BUILDDIR)/masSM_LDR $(BUILDDIR)/masHA_LDR
+# Release names of the ADFS builds made here (ADFS-multi-target): copies
+# without an extension, for a file server or disc, named A + version + the
+# build letters.  The plain name is the file to install: the ROM (the split
+# builds' upper bank, which installs its RAM image; the single-ROM builds),
+# or on the Master the loader ROM.  A name ending in R is the image for
+# sideways RAM, to load by hand: the split builds' lower bank (RAM image),
+# or the Master image without its loader.  Split builds: one link makes both
+# images, the upper one as build/<name>_hi.rom (src/OVL.asm).
+ADFS_REL_PAIRS = \
+	A130ID:bbcSCSI_ID.rom \
+	A130SR:bbcADFS_SR_hi.rom     A130SRR:bbcADFS_SR.rom \
+	A130SRID:bbcADFS_SRID_hi.rom A130SRIDR:bbcADFS_SRID.rom \
+	A130SRHA:bbcADFS_SRHA_hi.rom A130SRHAR:bbcADFS_SRHA.rom \
+	A130SRSM:bbcADFS_SRSM_hi.rom A130SRSMR:bbcADFS_SRSM.rom \
+	A150ID:masSCSI_ID.rom \
+	A150HA:masSCSI_HA_LD.rom     A150HAR:masSCSI_HA.rom \
+	A150SM:masSCSI_SM_LD.rom     A150SMR:masSCSI_SM.rom \
+	A150SMF:masSCSI_SMF_LD.rom   A150SMFR:masSCSI_SMF.rom
+ADFS_REL = $(foreach p,$(ADFS_REL_PAIRS),$(BUILDDIR)/$(firstword $(subst :, ,$(p))))
+rel_src = $(BUILDDIR)/$(word 2,$(subst :, ,$(filter $(notdir $(1)):%,$(ADFS_REL_PAIRS))))
 
-roms: $(ROMS) $(VFSIB_ROMS) $(ADFSSR_ROMS)
+roms: $(ROMS) $(VFSIB_ROMS) $(ADFS_REL)
+
+# the release disc images (DFS for each machine, and ADFS with both), from the
+# release-named files: see scripts/mkdiscs.py
+discs: roms
+	python3 scripts/mkdiscs.py $(BUILDDIR) src/includes/revision.inc
 
 # check the overlay rules of the split ADFS builds (needs python3)
 check: roms
@@ -69,27 +90,11 @@ check: roms
 	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SRHA.dbg
 	python3 scripts/ovlcheck.py $(BUILDDIR)/bbcADFS_SRSM.dbg
 
-$(BUILDDIR)/ADFS130SRR: $(BUILDDIR)/bbcADFS_SR.rom
-	cp $< $@
-$(BUILDDIR)/ADFS130SR: $(BUILDDIR)/bbcADFS_SR.rom
-	cp $(BUILDDIR)/bbcADFS_SR_hi.rom $@
-$(BUILDDIR)/ADFS13SIDR: $(BUILDDIR)/bbcADFS_SRID.rom
-	cp $< $@
-$(BUILDDIR)/ADFS13SID: $(BUILDDIR)/bbcADFS_SRID.rom
-	cp $(BUILDDIR)/bbcADFS_SRID_hi.rom $@
-$(BUILDDIR)/ADFS13SHAR: $(BUILDDIR)/bbcADFS_SRHA.rom
-	cp $< $@
-$(BUILDDIR)/ADFS13SHA: $(BUILDDIR)/bbcADFS_SRHA.rom
-	cp $(BUILDDIR)/bbcADFS_SRHA_hi.rom $@
-$(BUILDDIR)/ADFS13SSMR: $(BUILDDIR)/bbcADFS_SRSM.rom
-	cp $< $@
-$(BUILDDIR)/ADFS13SSM: $(BUILDDIR)/bbcADFS_SRSM.rom
-	cp $(BUILDDIR)/bbcADFS_SRSM_hi.rom $@
-
-$(BUILDDIR)/masSM_LDR: $(BUILDDIR)/masSCSI_SM_LD.rom
-	cp $< $@
-$(BUILDDIR)/masHA_LDR: $(BUILDDIR)/masSCSI_HA_LD.rom
-	cp $< $@
+# (a split build's _hi image is made by the link of its lower one; a loader
+# is rebuilt after its image, below)
+.SECONDEXPANSION:
+$(ADFS_REL): $$(subst _hi.rom,.rom,$$(call rel_src,$$@))
+	cp $(call rel_src,$@) $@
 
 $(BUILDDIR)/$(VFSIB)LO: $(BUILDDIR)/bbcVFS_Pi1MHz_lo.rom
 	cp $< $@
@@ -106,6 +111,9 @@ $(BUILDDIR)/masSCSI_SM_LD.rom: $(BUILDDIR)/masSCSI_SM.rom FORCE
 $(BUILDDIR)/masSCSI_HA_LD.rom: $(BUILDDIR)/masSCSI_HA.rom FORCE
 	rm -f $(BUILDDIR)/masSCSI_HA_LD/SWRLoad.o $(BUILDDIR)/masSCSI_HA_LD.rom
 	make -C src ROMNAME=masSCSI_HA_LD
+$(BUILDDIR)/masSCSI_SMF_LD.rom: $(BUILDDIR)/masSCSI_SMF.rom FORCE
+	rm -f $(BUILDDIR)/masSCSI_SMF_LD/SWRLoad.o $(BUILDDIR)/masSCSI_SMF_LD.rom
+	make -C src ROMNAME=masSCSI_SMF_LD
 
 $(BUILDDIR)/%.rom: FORCE
 	make -C src ROMNAME=${*}

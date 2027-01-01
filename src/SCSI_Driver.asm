@@ -173,6 +173,9 @@ L81D4:
 		jsr	TraceRes			; (debug: &FF, then the result)
 .endif
 		ldx	$B0				; Restore XY pointer
+.if .def(TRIM_SHARED) && .def(FLOPPY)
+		jmp	NOERR				; ldy $B1, and #$7F, rts (floppy_nmi_D.asm)
+.else
 		ldy	$B1
 .ifdef HD_SCSI_VFS
 		and	#$FF
@@ -180,6 +183,7 @@ L81D4:
 		and	#$7F				; Lose bit 7, set EQ from result
 .endif
 		rts					; Return with result in A
+.endif
 
 ;; Not SCSI Read or Write
 ;; ----------------------
@@ -310,6 +314,14 @@ L824B:
 ;;
 ;; Read result from SCSI and return it as a result
 ;; -----------------------------------------------
+; Get the error details with REQUEST SENSE, reading four bytes into the error
+; block, then status and message.  ADFS asked for length 0, which SCSI-1
+; reads as four bytes; SCSI-2 reads it as none, and a drive that sends none
+; left ADFS waiting for ever for the third byte.  Some SCSI-2 drives that are
+; set to SCSI-1 behave so until they're up to speed (a Seagate ST39173 keeps
+; that setting on the disc), so ADFS hung whenever such a drive reported
+; 'not ready'.  With SENSE_LEN4 it asks for 4, which every drive reads as
+; four bytes.
 SCSI_RequestSense:
 .ifdef SCSI_MAP
 		lda	WKSP_ADFS_333_LASTACCDRV	; Select the drive (and its LUN)
@@ -320,7 +332,14 @@ SCSI_RequestSense:
 		jsr	SCSI_send_byteA			; Send &03 to SCSI
 		lda	HA_LUN
 		jsr	SCSI_send_byteA			; Send LUN to SCSI
-L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+L826F:
+.ifdef SENSE_LEN4				; byte 4, the length: 4, not 0
+		cpy	#$01
+		bne	:+
+		lda	#$04
+:
+.endif
+		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		dey
 		bpl	L826F				; Send 4 zeros: sends &03 ll &00 &00 &00 &00
 .elseif .def(SCSI_IDS)
@@ -330,7 +349,14 @@ L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		tax
 		ldy	#$04
 		jsr	SCSI_send_byteA			; Send &03 to SCSI, returns A=0
-L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+L826F:
+.ifdef SENSE_LEN4				; byte 4, the length: 4, not 0
+		cpy	#$01
+		bne	:+
+		lda	#$04
+:
+.endif
+		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		dey
 		bpl	L826F				; Send 5 zeros: sends &03 &00 &00 &00 &00 &00 (LUN 0)
 .else
@@ -342,7 +368,14 @@ L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		lda	WKSP_ADFS_333_LASTACCDRV
 		and	#$E0
 		jsr	SCSI_send_byteA			; Send drive to SCSI
-L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+L826F:
+.ifdef SENSE_LEN4				; byte 4, the length: 4, not 0
+		cpy	#$01
+		bne	:+
+		lda	#$04
+:
+.endif
+		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		dey
 		bpl	L826F				; Send 4 zeros: sends &03 dd &00 &00 &00 &00
 .endif
@@ -370,8 +403,12 @@ VFS_L823F:
 		bne	L82A5				; Second byte is non-zero, jump to return &7F
 		and	#$02				; Test bit 1 of first byte
 		bne	L82A5				; If set, jump to return &7F
+.ifdef TRIM_SHARED
+		jmp	SCSI_TxaReturnA			; txa, return the result (adfs.asm)
+.else
 		txa
 		jmp	L81D4				; Return returned SCSI result
+.endif
 
 L82A5:		lda	#$FF				; Result=&FF
 		jmp	L81D4				; Jump to return result

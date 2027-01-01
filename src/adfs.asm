@@ -3,6 +3,7 @@
 		.include "os.inc"
 		.include "workspace.inc"
 		.include "hardware.inc"
+		.include "revision.inc"
 		.include "ovl.inc"
 
 		.export GenerateError
@@ -235,8 +236,16 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;        and an adaptor check that can't select a drive while SEL is left
 ;        set (#6).  Split builds: upper title "ADFS overlay r4", a byte
 ;        shorter, so an r3 lower half (sm builds included) rejects it.
+;   r5 - REQUEST SENSE asks for 4 bytes, not 0 (SENSE_LEN4), so a SCSI-2
+;        drive that's spinning up no longer hangs ADFS.  *SCSIMAP builds:
+;        START UNIT for a stopped drive (#13).  Split builds and 1.50smf:
+;        a floppy timeout instead of a hang with no floppy drive.  1.50smf
+;        is new.  Split builds: upper title "ADFS overlay (r5)", two bytes
+;        longer, so r4 lower halves (1.30srsm included) reject it; a
+;        1.30srsm lower half now also checks the title's revision digit, so later
+;        revisions needn't move it.  One-digit revisions (OVL.asm).
 .if .def(SWRAM_SPLIT) || .def(SCSI_IDS)
-ADFS_REVISION = 4
+ADFS_REVISION = REVISION_NUM		; src/includes/revision.inc
 .endif
 ; HA_ROOM: the split multi-adaptor build, which moves a little more into its
 ; overlays to make room for the adaptor code (see SCSI_UseHA)
@@ -250,6 +259,12 @@ SM_ROOM = 1
 ; B512_ROOM: and with 512-byte block drives (SCSI_BLK512), a little more
 .if .def(SWRAM_SPLIT) && .def(SCSI_BLK512)
 B512_ROOM = 1
+.endif
+; NR_ROOM: and for starting a stopped SCSI-2 drive (#13), a little more
+; again: strr_YES, L8CED, LA49B and LA3CB move to their overlays, and the
+; FSC 8 message is shortened to "Compact advised"
+.if .def(SM_ROOM) && .def(HA_ROOM)
+NR_ROOM = 1
 .endif
 .endif
 ;;;;; NOTE: currently the ELK_MINCE_COMPACT forces version 1.30
@@ -301,6 +316,9 @@ HdrVersion:	.byte	(VERSION >> 8)+'0'		; Version string
 .elseif .def(SCSI_IDS)
 		.byte	"id"				; drives at SCSI IDs
 .endif
+.ifdef FLOPPY_FAR
+		.byte	"f"				; floppy driver in the loader's bank
+.endif
 L8017:		.byte	$00				; Copyright string
 .ifdef AUTOHAZEL
 		.byte    "(C)2024 Dossy-AH",0
@@ -338,74 +356,7 @@ L8017:		.byte	$00				; Copyright string
 
 		.segment "rom_main_1"
 
-; Claim Tube if present
-; ---------------------
-TUBE_CLAIM_IF_PRESENT:
-		ldy	#$04
-		bit	ZP_ADFS_FLAGS
-		bpl	L8039				; Exit with no Tube present
-_ctlp:
-		lda	($B0),Y				; Copy address to &C227-2A
-		sta	WKSP_ADFS_227_TUBE_XFER - 1,Y
-		dey
-		bne	_ctlp
-.ifdef USE65C12
-		lda	#ADFS_FLAGS_TUBE_INUSE
-		tsb	ZP_ADFS_FLAGS			; Flag Tube being used
-.else
-		lda	ZP_ADFS_FLAGS
-		ora	#ADFS_FLAGS_TUBE_INUSE
-		sta	ZP_ADFS_FLAGS
-.endif
-L8032:
-		lda	#TUBE_CLAIM | TUBE_ID		; ADFS Tube ID=&04, &C0=Claim
-		jsr	$0406				; Claim Tube
-		bcc	L8032				; Loop until claim successful
-L8039:		rts
-
-
-
-; Release Tube if used, and restore Screen settings
-; -------------------------------------------------
-TubeRelease:						; L803A
-		bit	ZP_ADFS_FLAGS
-		bvc	L8047				; Tube not being used
-		lda	#TUBE_RELEASE | TUBE_ID		; ADFS Tube ID=&04, &80=Release
-		jsr	$0406				; Release Tube
-.ifdef USE65C12
-		lda	#ADFS_FLAGS_TUBE_INUSE
-		trb	ZP_ADFS_FLAGS			; Reset Tube being used flag
-.else
-		php
-		sei
-		lda	ZP_ADFS_FLAGS
-		and	#ADFS_FLAGS_TUBE_INUSE ^ $FF
-		sta	ZP_ADFS_FLAGS
-		plp
-.endif
-L8047:
-.if TARGETOS > 1
-		lda	WKSP_ADFS_2D7_SHADOW_SAVE	; Screen memory used?
-		beq	L804F				; Exit if screen unchanged
-.ifdef VFS_MODELB
-		lda	ZP_MOS_CURROM			; IntegraB: clear MEMSEL again
-		and	#$7F
-		sta	ZP_MOS_CURROM
-		sta	ROMSEL
-.else
-		sta	$FE34				; Restore screen setting
-.endif
-.ifdef USE65C12
-L804F:		stz	WKSP_ADFS_2D7_SHADOW_SAVE	; Clear screen flag
-.else				; NMOS: keep A (TubeRelease callers)
-L804F:
-		pha
-		lda	#$00
-		sta	WKSP_ADFS_2D7_SHADOW_SAVE
-		pla
-.endif
-.endif
-		rts
+		.include "tubeclaim.inc"
 
 .if TARGETOS > 1
 ; Check for screen memory
@@ -632,6 +583,10 @@ SCSI_StartCommand:
 		pla
 		pla
 		sty	ZP_ADFS_RETRY_CTDN		; (Y=0) one more try at most
+.ifdef TRIM_SHARED
+		.export	SCSI_TxaReturnA			; (SCSI_Driver.asm)
+.endif
+SCSI_TxaReturnA:
 		txa					; (SCSI_ReturnA restores X, Y)
 		jmp	SCSI_ReturnA
 
@@ -650,13 +605,12 @@ SCSI_SelectA:
 		cmp	#$80				; drives 4-7: no such drive
 		bcs	@none				; (they'd be floppies)
 .endif
-		and	#$60				; drive 0-3, in b5-b6...
 .ifdef SCSI_MAP
-		lsr	A
-		lsr	A
-		lsr	A
-		lsr	A
-		lsr	A				; ...0-3
+		rol	A				; drive 0-3, in b5-b6 (b7=0: the
+		rol	A				; floppies don't get here), to b0-b1:
+		rol	A				; the carry and sector bits go into
+		rol	A				; the bits that and #3 clears
+		and	#$03				; ...0-3
 		tay					; (Y survives to @free)
 		lda	HA_MapLun,Y			; its LUN, for the command
 		sta	HA_LUN
@@ -666,6 +620,7 @@ SCSI_SelectA:
 .endif
 		lda	HA_MapHA,Y			; its adaptor
 .else
+		and	#$60				; drive 0-3, in b5-b6...
 		lsr	A
 		lsr	A
 		lsr	A				; ...times 4
@@ -1218,6 +1173,37 @@ L80C8:		bit	ZP_MOS_ESCFLAG			; Escape pressed?
 		bne	L80C8				; Loop 25 times with Y
 ;;
 L80D7:
+.ifdef SCSI_MAP
+; A SCSI-2 drive gives extended sense: error &70, with the sense key where
+; ADFS keeps the sector's middle byte. Key 2 (not ready) after *BYE or a
+; reset means the drive is stopped or still spinning up: send it START UNIT
+; (the *MOUNT unpark block), which normally only returns once the drive is
+; up to speed, then retry (#13). Then pause about 1.2s (the not-ready pause
+; below, which Escape ends) before the retry: a drive that has only just been
+; powered on can still be testing itself, and refuses the START or returns
+; from it at once, so without the pause the 16 retries ran out in a moment.
+; With it they cover about 20s, which is also how long a dead drive takes to
+; give its error.
+		cmp	#$70
+		bne	@nr
+		ldx	WKSP_ADFS_2D0_ERR_SECTOR+1	; sense key
+		cpx	#$02				; not ready?
+		bne	@nr
+		lda	$B0				; keep the command's block pointer
+		pha
+		lda	$B1
+		pha
+		ldx	#<SCSICMD_UNPARK
+		ldy	#>SCSICMD_UNPARK
+		jsr	CommandExecXY			; &1B, start (no retries)
+		pla
+		sta	$B1
+		pla
+		sta	$B0
+		ldy	#$03				; pause 3 x 256 x 256 loops, then
+		bne	L80C8				; retry (A, X: any count)
+@nr:
+.endif
 		cmp	#$40				; Result=Write protected?
 		beq	CommandExecSkStartExec		; Abort immediately
 		dec	ZP_ADFS_RETRY_CTDN		; Dec number of retries
@@ -1901,7 +1887,13 @@ OSCLIatX:						; L84D3
 		ldy	#>strExecAbbrev			; Point to *Spool or *Exec
 		jmp	OSCLI				; Jump to close via MOS
 ;;
+.ifdef NR_ROOM				; (NR_ROOM: in OVL_CAT, its only user)
+		OVL	"OVL_CAT"
 strr_YES:	.byte	$0D, "SEY"
+		OVLEND
+.else
+strr_YES:	.byte	$0D, "SEY"
+.endif
 str_Hugo:	.byte	$00, "Hugo"
 
 .ifdef HD_SCSI_VFS
@@ -2117,7 +2109,7 @@ L8617:		lda	WKSP_ADFS_234,Y
 		bne	L8617
 		lda	WKSP_ADFS_100_FSM_S1 + $FE	; Point to end of FSM
 		adc	#$02				; Add 3 (2+Cy) to point to next entry
-		sta	WKSP_ADFS_100_FSM_S1 + $FE	; Update pointer to end of FSM
+L862E:		sta	WKSP_ADFS_100_FSM_S1 + $FE	; Update pointer to end of FSM
 L8631:		rts
 ;;
 .endif	; !.def(HD_SCSI_VFS)
@@ -2269,8 +2261,12 @@ L8706:		cpx	WKSP_ADFS_100_FSM_S1 + $FE
 		bne	L8706
 L871A:		lda	WKSP_ADFS_100_FSM_S1 + $FE
 		sbc	#$03
+.ifdef TRIM_SHARED
+		jmp	L862E				; store it and return
+.else
 		sta	WKSP_ADFS_100_FSM_S1 + $FE
 		rts
+.endif
 ;;
 L8723:		ldx	$B3
 		inx
@@ -3392,9 +3388,18 @@ L8CDE:		jsr	L8DC8
 		beq	L8D01
 L8CEC:		rts
 ;;
+.ifdef NR_ROOM				; (NR_ROOM: in OVL_RENAME, its only user)
+		OVL	"OVL_RENAME"
+L8CED:		jsr	L8CD4
+		bne	:+
+		jmp	L8D1B
+:		jmp	L8CF9
+		OVLEND
+.else
 L8CED:		jsr	L8CD4
 		beq	L8D1B
 		bne	L8CF9
+.endif
 L8CF4:		jsr	L8CD4
 		beq	L8D12
 L8CF9:		ldy	#$00
@@ -5835,6 +5840,10 @@ L9A88:		lda	#OSBYTE_FD_LAST_BREAK
 ;;
 ;; Boot command offset bytes
 ;; -------------------------
+.ifdef BOOTSTR_SEG				; (split Model B builds: in their own
+		.pushseg			; segment just after the ROM header,
+		.segment "boot_strs"		; so that they never cross a page)
+.endif
 L9A8F:		.byte	<L9A92				; Option 1 at L9A92
 		.byte	<L9A94				; Option 2 at L9A94
 		.byte	<L9A9C				; Option 3 at L9A9C
@@ -5853,6 +5862,9 @@ L9A9C:
 		.byte	$0D
 
 .assert >(L9A92) = >(L9A9C), error, "adfs.asm : Boot strings run over page boundary"
+.ifdef BOOTSTR_SEG
+		.popseg
+.endif
 
 ;;
 ;;
@@ -6822,6 +6834,9 @@ L9C9B:
 		ldx	L9A8F-1,Y			; Get low byte of boot command address
 		ldy	#>L9A8F				; Get high byte of boot command address
 		jsr	OSCLI				; Do *Load/*Run/*Exec
+.ifdef TRIM_SHARED
+		.export	restoreROMandY_A0rts		; (SCSI_DriverSvc5.asm)
+.endif
 restoreROMandY_A0rts:					; L9CA8
 		ldx	ZP_MOS_CURROM			; Restore ROM number
   .ifdef USE65C12
@@ -7465,6 +7480,9 @@ L9DF6:		jsr	L92A8
 .elseif .def(SCSI_IDS)
 		.byte	"id"				; drives at SCSI IDs
 .endif
+.ifdef FLOPPY_FAR
+		.byte	"f"				; floppy driver in the loader's bank
+.endif
 .ifdef ADFS_REVISION
 		.byte	.sprintf(" r%d", ADFS_REVISION)
 .endif
@@ -7844,6 +7862,10 @@ cmdLE:
 ; The next set of strings must not straddle a page boundary because
 ; code indexes into it with the MSB constant. See code at L9283
 .ifndef SWRAM_SPLIT				; (split: at the start of the overlay, OVL.asm)
+.ifdef FLOPPY_FAR				; (in the last page, after FloppyFar's code)
+		.pushseg
+		.segment "help_args"
+.endif
 L9FB1:		.byte	"<List Spec>"
 		.byte	$00
 L9FBD:		.byte	"<Ob Spec>"
@@ -7868,6 +7890,9 @@ L9FSM1:		.byte	"(<Drv> <Adr>"
 L9FSM2:		.byte	" <ID> <LUN>)"
 .endif
 L9FFB:		.byte	$00
+.ifdef FLOPPY_FAR
+		.popseg
+.endif
 .endif
 .if (TARGETOS <= 1) && (.def(HD_SCSI2))
 	.assert >(L9FB1) = >(L9FFB), warning, "adfs.asm : Help string table runs over page boundary"
@@ -8082,7 +8107,11 @@ LA0DC:
 		cpx	#$E1
 		bcc	LA091				; If FSM not filling up, exit
 		jsr	L92A8				; Print message
+.ifdef NR_ROOM				; (NR_ROOM: shorter, for room)
+		.byte	"Compact advised", $8D
+.else
 		.byte	"Compaction recommended", $8D
+.endif
 .endif
 LA102:		rts
 
@@ -8170,6 +8199,13 @@ LA10E:		lda	#$60
 LA113:		ldx	#<LA12A
 		ldy	#>LA12A				; Point to control block
 		jsr	CommandExecXY				; Do command &1B - park heads
+.if .def(SWRAM_SPLIT) || .def(SCSI_MULTI_HA)	; (no room in 1.30id, 1.50id)
+		beq	@parked				; Once more if it failed: a SCSI
+		ldx	#<LA12A				; drive's first command after a
+		ldy	#>LA12A				; reset gets 'unit attention', and
+		jsr	CommandExecXY			; park has no retries
+@parked:
+.endif
 		lda	WKSP_ADFS_317_CURDRV			; Get current drive
 		sec
     .endif ;!.def X_IDE_OLD
@@ -8663,7 +8699,12 @@ LA394_N:
 		lda	($B4),Y				; Check first character of filename
 		cmp	#$20
 		bcc	:+
+.ifdef NR_ROOM				; (NR_ROOM: its own copy of LA3CB)
+		jsr	ReloadFSMandDIR_ThenBRK
+		ERRUP	$FE, "Bad command"
+.else
 		jmp	LA3CB
+.endif
 :
 		pla
 		sta	$B4
@@ -8685,7 +8726,12 @@ LA394_C:
 		lda	($B4),Y				; Check first character of filename
 		cmp	#$20
 		bcc	:+
+.ifdef NR_ROOM				; (NR_ROOM: its own copy of LA3CB)
+		jsr	ReloadFSMandDIR_ThenBRK
+		ERRUP	$FE, "Bad command"
+.else
 		jmp	LA3CB
+.endif
 :
 		pla
 		sta	$B4
@@ -8723,7 +8769,12 @@ LA3B5:
 		jsr	LA4B1
 .endif
 .ifdef SWRAM_SPLIT
+.ifdef NR_ROOM				; (NR_ROOM: its own copy of LA3CB)
+		jsr	ReloadFSMandDIR_ThenBRK
+		ERRUP	$FE, "Bad command"
+.else
 		jmp	LA3CB
+.endif
 .endif
 		OVLEND
 .if TARGETOS > 1
@@ -8737,6 +8788,7 @@ LA3B5:
 		jmp	jmpIndFSCV				; Pass on to FSC to call libfs
 .endif
 ;;
+.ifndef NR_ROOM				; (NR_ROOM: a copy in each overlay using it)
 LA3CB:		jsr	ReloadFSMandDIR_ThenBRK				; Generate error
 .ifdef SWRAM_SPLIT
 		ERRUP	$FE, "Bad command"
@@ -8744,6 +8796,7 @@ LA3CB:		jsr	ReloadFSMandDIR_ThenBRK				; Generate error
 		.byte	$FE				; ERR=254
 		.byte	"Bad command"
 		.byte	$00
+.endif
 .endif
 		OVL	"OVL_RUN"
 ;;
@@ -8868,11 +8921,15 @@ LA492:		lda	WKSP_ADFS_314,Y			; Copy CURRENT to LIB
 		sta	WKSP_ADFS_318,Y
 		dey
 		bpl	LA492
-.ifdef SWRAM_SPLIT
+.ifdef NR_ROOM
+		jmp	L89D8				; (LA49B: not needed with NR_ROOM)
+.elseif .def(SWRAM_SPLIT)
 		jmp	LA49B				; (LA49B is also used by LA49E)
 .endif
 		OVLEND
+.ifndef NR_ROOM
 LA49B:		jmp	L89D8				; Finish by loading $
+.endif
 ;;
 .ifdef HA_ROOM				; (room for the adaptor code: copies)
 		OVL	"OVL_RUN"
@@ -9551,6 +9608,9 @@ LA7B0:		lda	$0103,X
 		sta	$0101,X
 		lda	#>(LA7D4-1)
 		sta	$0102,X				; Change return address to LA7D4
+.ifdef TRIM_SHARED
+		jmp	LA7E7				; (pull and return, as there)
+.else
 .ifdef USE65C12
 		plx
 		ply
@@ -9564,6 +9624,7 @@ LA7B0:		lda	$0103,X
 .endif
 		plp
 		rts
+.endif
 ;;
 LA7C9:		ldx	#$78
 		txa
@@ -10038,6 +10099,9 @@ LAA16:		ldx	ZP_ADFS_C3_SAVE_X
 		sbc	$02,X
 		lda	WKSP_ADFS_334_CH_EXT_H,Y
 		sbc	$03,X
+.ifdef TRIM_SHARED				; (the same code is at LA9FF)
+		bcs	LA9FF
+.else
 		bcc	LAA48
 		lda	$00,X
 		sta	WKSP_ADFS_37A_CH_PTR_L,Y
@@ -10048,6 +10112,7 @@ LAA16:		ldx	ZP_ADFS_C3_SAVE_X
 		lda	$03,X
 		sta	WKSP_ADFS_35C_CH_PTR_H,Y
 		jmp	LA9D0
+.endif
 
 ;;
 LAA48:		jsr	ReloadFSMandDIR_ThenBRK
@@ -10489,10 +10554,30 @@ my_OSBGET:	stx	ZP_ADFS_C3_SAVE_X		; Save X
 		lda	#$FE				; EOF value
 		rts					; Return
 
+.ifdef TRIM_SHARED
+; &C296/7/8 = &C3CA/B/C,X + &C370/1/2,X (the channel's sector + pointer):
+; the same code was at LAD9C and LB14D
+ChanSectorPtr:
+		clc
+		lda	WKSP_ADFS_3CA,X
+		adc	WKSP_ADFS_370_CH_PTR_ML,X
+		sta	WKSP_ADFS_296
+		lda	WKSP_ADFS_3C0,X
+		adc	WKSP_ADFS_366_CH_PTR_MH,X
+		sta	WKSP_ADFS_297
+		lda	WKSP_ADFS_3B6,X
+		adc	WKSP_ADFS_35C_CH_PTR_H,X
+		sta	WKSP_ADFS_298
+		rts
+.endif
+
 ;;
 ;; Read byte from channel
 ;; ----------------------
 LAD9C:		ldx	ZP_ADFS_CF_CHANNEL_OFFS				; Get channel offset
+.ifdef TRIM_SHARED
+		jsr	ChanSectorPtr			; &C296/7/8=&C3CA/B/C,X+&C370/1/2,X
+.else
 		clc
 		lda	WKSP_ADFS_3CA,X
 		adc	WKSP_ADFS_370_CH_PTR_ML,X
@@ -10503,6 +10588,7 @@ LAD9C:		ldx	ZP_ADFS_CF_CHANNEL_OFFS				; Get channel offset
 		lda	WKSP_ADFS_3B6,X
 		adc	WKSP_ADFS_35C_CH_PTR_H,X
 		sta	WKSP_ADFS_298			; &C296/7/8=&C3CA/B/C,X+&C370/1/2,X
+.endif
 		lda	#$40
 		jsr	LABE7				; Manipulate various things
 		ldx	ZP_ADFS_CF_CHANNEL_OFFS
@@ -10970,6 +11056,9 @@ LB112:		lda	WKSP_ADFS_3AC_CH_FLAGS,X
 		jsr	LAE68
 		ldx	ZP_ADFS_CF_CHANNEL_OFFS
 LB14D:
+.ifdef TRIM_SHARED
+		jsr	ChanSectorPtr			; (as at LAD9C)
+.else
 		clc
 		lda	WKSP_ADFS_3CA,X
 		adc	WKSP_ADFS_370_CH_PTR_ML,X
@@ -10980,6 +11069,7 @@ LB14D:
 		lda	WKSP_ADFS_3B6,X
 		adc	WKSP_ADFS_35C_CH_PTR_H,X
 		sta	WKSP_ADFS_298
+.endif
 		lda	#$C0
 		jsr	LABE7
 		ldx	ZP_ADFS_CF_CHANNEL_OFFS
@@ -11565,6 +11655,9 @@ LB5B5:		pla
 		ldx	#<L8831				; Point to control block to load FSM
 		ldy	#>L8831
 		jsr	L82AE
+.ifdef TRIM_SHARED
+		.export	LB5C2				; (OVL.asm: pull Y, X and return)
+.endif
 LB5C2:
 .ifdef USE65C12
 		ply
@@ -12303,7 +12396,7 @@ LBA40:		iny
 		.segment "rom_main_9"
 
 
-  .ifndef FLOPPY
+  .if (!.def(FLOPPY)) || .def(FLOPPY_FAR)	; (FLOPPY_FAR: the driver is in another bank)
 	; TODO remove this?
 LBA57:		lda	#$FF
 		sta	WKSP_ADFS_2E4

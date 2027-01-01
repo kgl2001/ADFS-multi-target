@@ -5,7 +5,7 @@ __CONFIG_INC__:
 ; --------------------------------------------------------------------
 ; As masSCSI (ADFS 1.50), but hard drive n is the device at SCSI ID n, LUN 0,
 ; instead of LUN n of an ACB-4000 type controller at SCSI ID 0.
-; Version 150id: the "id" suffix marks the SCSI ID build (see VERSION in adfs.asm).
+; Version 1.50id (ROM header "150id"): the "id" suffix marks the SCSI ID build (see VERSION in adfs.asm).
 
 TARGETOS		:=	3		; 3=Master
 FLOPPY		:=	1		; Floppy drivers
