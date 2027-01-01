@@ -5831,6 +5831,10 @@ L9A88:		lda	#OSBYTE_FD_LAST_BREAK
 ;;
 ;; Boot command offset bytes
 ;; -------------------------
+.ifdef BOOTSTR_SEG				; (split Model B builds: in their own
+		.pushseg			; segment just after the ROM header,
+		.segment "boot_strs"		; so that they never cross a page)
+.endif
 L9A8F:		.byte	<L9A92				; Option 1 at L9A92
 		.byte	<L9A94				; Option 2 at L9A94
 		.byte	<L9A9C				; Option 3 at L9A9C
@@ -5849,6 +5853,9 @@ L9A9C:
 		.byte	$0D
 
 .assert >(L9A92) = >(L9A9C), error, "adfs.asm : Boot strings run over page boundary"
+.ifdef BOOTSTR_SEG
+		.popseg
+.endif
 
 ;;
 ;;
@@ -10538,10 +10545,30 @@ my_OSBGET:	stx	ZP_ADFS_C3_SAVE_X		; Save X
 		lda	#$FE				; EOF value
 		rts					; Return
 
+.ifdef TRIM_SHARED
+; &C296/7/8 = &C3CA/B/C,X + &C370/1/2,X (the channel's sector + pointer):
+; the same code was at LAD9C and LB14D
+ChanSectorPtr:
+		clc
+		lda	WKSP_ADFS_3CA,X
+		adc	WKSP_ADFS_370_CH_PTR_ML,X
+		sta	WKSP_ADFS_296
+		lda	WKSP_ADFS_3C0,X
+		adc	WKSP_ADFS_366_CH_PTR_MH,X
+		sta	WKSP_ADFS_297
+		lda	WKSP_ADFS_3B6,X
+		adc	WKSP_ADFS_35C_CH_PTR_H,X
+		sta	WKSP_ADFS_298
+		rts
+.endif
+
 ;;
 ;; Read byte from channel
 ;; ----------------------
 LAD9C:		ldx	ZP_ADFS_CF_CHANNEL_OFFS				; Get channel offset
+.ifdef TRIM_SHARED
+		jsr	ChanSectorPtr			; &C296/7/8=&C3CA/B/C,X+&C370/1/2,X
+.else
 		clc
 		lda	WKSP_ADFS_3CA,X
 		adc	WKSP_ADFS_370_CH_PTR_ML,X
@@ -10552,6 +10579,7 @@ LAD9C:		ldx	ZP_ADFS_CF_CHANNEL_OFFS				; Get channel offset
 		lda	WKSP_ADFS_3B6,X
 		adc	WKSP_ADFS_35C_CH_PTR_H,X
 		sta	WKSP_ADFS_298			; &C296/7/8=&C3CA/B/C,X+&C370/1/2,X
+.endif
 		lda	#$40
 		jsr	LABE7				; Manipulate various things
 		ldx	ZP_ADFS_CF_CHANNEL_OFFS
@@ -11019,6 +11047,9 @@ LB112:		lda	WKSP_ADFS_3AC_CH_FLAGS,X
 		jsr	LAE68
 		ldx	ZP_ADFS_CF_CHANNEL_OFFS
 LB14D:
+.ifdef TRIM_SHARED
+		jsr	ChanSectorPtr			; (as at LAD9C)
+.else
 		clc
 		lda	WKSP_ADFS_3CA,X
 		adc	WKSP_ADFS_370_CH_PTR_ML,X
@@ -11029,6 +11060,7 @@ LB14D:
 		lda	WKSP_ADFS_3B6,X
 		adc	WKSP_ADFS_35C_CH_PTR_H,X
 		sta	WKSP_ADFS_298
+.endif
 		lda	#$C0
 		jsr	LABE7
 		ldx	ZP_ADFS_CF_CHANNEL_OFFS

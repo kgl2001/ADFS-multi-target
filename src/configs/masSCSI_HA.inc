@@ -16,6 +16,7 @@ SCSI_MULTI_HA	:=	1		; ...ID 0 on adaptor n (see SCSI_SelectA)
 HA_FREEFIRST	:=	1		; ...waits for bus free before the adaptor check
 TRIM_REDUNDANT	:=	1
 TRIM_PADDING	:=	1
+SENSE_LEN4	:=	1		; REQUEST SENSE asks for 4 bytes, not 0 (SCSI-2 drives: none)
 ;
 USE65C12		:=	1		; use 65C12 opcodes
 		.pc02		; USE65C12

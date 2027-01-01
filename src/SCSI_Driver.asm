@@ -314,6 +314,14 @@ L824B:
 ;;
 ;; Read result from SCSI and return it as a result
 ;; -----------------------------------------------
+; Get the error details with REQUEST SENSE, reading four bytes into the error
+; block, then status and message.  ADFS asked for length 0, which SCSI-1
+; reads as four bytes; SCSI-2 reads it as none, and a drive that sends none
+; left ADFS waiting for ever for the third byte.  Some SCSI-2 drives that are
+; set to SCSI-1 behave so until they're up to speed (a Seagate ST39173 keeps
+; that setting on the disc), so ADFS hung whenever such a drive reported
+; 'not ready'.  With SENSE_LEN4 it asks for 4, which every drive reads as
+; four bytes.
 SCSI_RequestSense:
 .ifdef SCSI_MAP
 		lda	WKSP_ADFS_333_LASTACCDRV	; Select the drive (and its LUN)
@@ -324,7 +332,14 @@ SCSI_RequestSense:
 		jsr	SCSI_send_byteA			; Send &03 to SCSI
 		lda	HA_LUN
 		jsr	SCSI_send_byteA			; Send LUN to SCSI
-L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+L826F:
+.ifdef SENSE_LEN4				; byte 4, the length: 4, not 0
+		cpy	#$01
+		bne	:+
+		lda	#$04
+:
+.endif
+		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		dey
 		bpl	L826F				; Send 4 zeros: sends &03 ll &00 &00 &00 &00
 .elseif .def(SCSI_IDS)
@@ -334,7 +349,14 @@ L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		tax
 		ldy	#$04
 		jsr	SCSI_send_byteA			; Send &03 to SCSI, returns A=0
-L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+L826F:
+.ifdef SENSE_LEN4				; byte 4, the length: 4, not 0
+		cpy	#$01
+		bne	:+
+		lda	#$04
+:
+.endif
+		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		dey
 		bpl	L826F				; Send 5 zeros: sends &03 &00 &00 &00 &00 &00 (LUN 0)
 .else
@@ -346,7 +368,14 @@ L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		lda	WKSP_ADFS_333_LASTACCDRV
 		and	#$E0
 		jsr	SCSI_send_byteA			; Send drive to SCSI
-L826F:		jsr	SCSI_send_byteA			; Send &00 to SCSI
+L826F:
+.ifdef SENSE_LEN4				; byte 4, the length: 4, not 0
+		cpy	#$01
+		bne	:+
+		lda	#$04
+:
+.endif
+		jsr	SCSI_send_byteA			; Send &00 to SCSI
 		dey
 		bpl	L826F				; Send 4 zeros: sends &03 dd &00 &00 &00 &00
 .endif

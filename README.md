@@ -397,6 +397,21 @@ drive numbers (drives 0-3 hard drives, 4-7 floppies, or 0-7 floppies with no har
   other way, the hard drives work but the floppies give 'Not found'.
 - As with 150sm, *UNPLUG the built-in ADFS (bank 13 on a Master 128).
 
+## SCSI-2 drives: REQUEST SENSE asks for 4 bytes (SENSE_LEN4)
+
+After a disc error ADFS asks the drive for its error details with REQUEST SENSE, and
+reads four bytes, then the status and message. Acorn's ADFS asks for length 0, which
+SCSI-1 reads as four bytes but SCSI-2 reads as none: a drive that sends none leaves ADFS
+waiting for ever for the third byte, so any error from it hangs the machine. SCSIDIAG's
+SCSI-1 mode (option 9) fixes that only once the drive is running: a drive keeps that
+setting on the disc, and a Seagate ST39173 sends nothing until it has spun up, so it hung
+ADFS at BREAK while it spun up, or when stopped (Enable Motor Start fitted). With
+SENSE_LEN4 ADFS asks for 4, which every drive reads as four bytes; the *SCSIMAP builds then
+see 'not ready' and start the drive. In the Model B split builds and 150sm, 150ha, 150smf.
+To make room in the split builds, they also share the channel pointer sum (ChanSectorPtr,
+TRIM_SHARED), and their boot strings (*OPT 4) sit just after the ROM header
+(BOOTSTR_SEG), where a change can't push them across a page.
+
 ## No floppy drive: a timeout instead of a hang (150smf and the Model B split builds)
 
 With no floppy drive connected (or a drive that gives no index pulses without a disc),
