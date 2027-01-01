@@ -13,7 +13,7 @@
 ;*                                                                             *
 ;* Lower bank x:   &8000 core code, then the overlay area, up to &B0FF         *
 ;*                 &B100-&BEFF static workspace, &BF00 private workspace       *
-;* Upper bank:     &8000 header ("ADFS overlay r4"), the overlay images, then  *
+;* Upper bank:     &8000 header ("ADFS overlay (r5)"), overlay images, then    *
 ;*                 (SELF_LOAD) a packed copy of the lower bank.  Usually bank  *
 ;*                 x+1, but since r3 any bank: the upper bank tells the lower  *
 ;*                 bank where it is at each reset (SL_Service, OVL_Reset).     *
@@ -50,6 +50,7 @@
 		.include "workspace.inc"
 		.include "hardware.inc"
 		.include "ovl.inc"
+		.include "revision.inc"
 
 .ifndef SWRAM_SPLIT
 		.error "OVL.asm is only for SWRAM_SPLIT builds"
@@ -149,17 +150,15 @@ L9436:		.byte	"Exec"
 		.byte	$82				; service ROM, 6502 code
 		.byte	<(UpperCopyright-1-$8000)	; offset of the 0 before "(C)"
 		.byte	<OVL_VERSION
-UpperTitle:	.byte	"ADFS overlay r4",0		; OVL_Reset checks this title
-						; (" r3": an r2 lower half rejects
-						; it, and moves the version string.
-						; r4 is a byte shorter, so that it
-						; moves the version string again: an
-						; r3 sm lower half compares the
-						; version at r3's address, and now
-						; rejects it.  The sm builds only
-						; compare the version, so the next
-						; revision must move it again, or
-						; check the revision some other way)
+; OVL_Reset (in the lower bank) checks this title: all of it in 1.30sr,
+; 1.30srid and 1.30srha; in 1.30srsm (for room) the version string after it,
+; and the revision digit.  Up to r5 each revision moved the version string
+; (r3 "ADFS overlays r3", r4 "ADFS overlay r4", a byte shorter, r5 two bytes
+; longer), as the r3 and r4 1.30srsm lower halves compare only that; from r5
+; the title can stay this length.
+UpperTitle:	.byte	"ADFS overlay (r"
+UpperRevDigit:	.byte	'0'+REVISION_NUM
+		.byte	")",0
 UpperTitleLen	= * - UpperTitle
 UpperVersion:	.byte	(OVL_VERSION >> 8)+'0', '.', ((OVL_VERSION & $F0) >> 4)+'0', (OVL_VERSION & $0F)+'0'
 		.byte	"sr"
@@ -351,6 +350,16 @@ OVL_Reset:	txa
 		bne	@no
 		dex
 		bpl	@lp
+.ifdef SCSI_MAP					; and the upper title's revision
+		lda	#<UpperRevDigit		; digit (in the same page)
+		sta	$F6
+		ldy	OvlUpperBank
+		jsr	OSRDRM
+		cmp	#'0'+REVISION_NUM
+		bne	@no
+		.assert	>UpperRevDigit = >UpperVersion, error, "title and version in different pages"
+		.assert	REVISION_NUM < 10, error, "one revision digit"
+.endif
 		lda	#OVL_NONE			; found: area empty
 		.byte	$2C				; (skip the next 2 bytes)
 @no:		lda	#$FF
@@ -374,7 +383,7 @@ OVL_Reset:	txa
 LA2EA		= HdrVersion + UpperVersionLen - 1	; ends this bank's version string
 		.assert	LA2EA = L8017, error, "version strings differ in length"
 .else
-UpperTitleCopy:	.byte	"ADFS overlay r4"
+UpperTitleCopy:	.byte	.sprintf("ADFS overlay (r%d)", REVISION_NUM)
 		.export LA2EA
 LA2EA:		.byte	0				; (also *MOUNT's null string, which was in *COMPACT)
 .endif

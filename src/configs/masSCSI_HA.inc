@@ -3,7 +3,7 @@ __CONFIG_INC__:
 
 ; Build file for Master ADFS, one hard drive per SCSI host adaptor, no floppy
 ; --------------------------------------------------------------------------
-; ADFS 150ha: hard drive n is the device at SCSI ID 0, LUN 0 on the host
+; ADFS 1.50ha: hard drive n is the device at SCSI ID 0, LUN 0 on the host
 ; adaptor at &FC40+4n (&FC40, &FC44, &FC48, &FC4C).  Other IDs and LUNs aren't
 ; used.  No floppy drivers, to make room.  The adaptor is chosen by patching
 ; the code's adaptor addresses (HAR in hardware.inc), so load it into sideways

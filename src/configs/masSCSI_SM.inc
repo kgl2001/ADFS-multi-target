@@ -3,7 +3,7 @@ __CONFIG_INC__:
 
 ; Build file for Master ADFS with a drive mapping set by *SCSIMAP, no floppy
 ; --------------------------------------------------------------------------
-; ADFS 150sm: each hard drive 0-3 can be any host adaptor (&FC40, &FC44,
+; ADFS 1.50sm: each hard drive 0-3 can be any host adaptor (&FC40, &FC44,
 ; &FC48, &FC4C), SCSI ID (0-7) and LUN (0-7), set with *SCSIMAP and kept in
 ; the ROM's own sideways RAM bank.  As built, as standard ADFS: drive n is
 ; LUN n of SCSI ID 0 on &FC40.  No floppy drivers, to make room.  Load it

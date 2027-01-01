@@ -10,9 +10,9 @@ __CONFIG_INC__:
 ; chosen by patching the code's adaptor addresses (HAR in hardware.inc), so
 ; this build has to run from sideways RAM.
 ; Two images, made by one link (see src/OVL.asm):
-;   bbcADFS_SRHA.rom    (ADFS13SHAR) - the filing system and all its
+;   bbcADFS_SRHA.rom    (A130SRHAR) - the filing system and all its
 ;                     workspace; sideways RAM bank x, write-enabled
-;   bbcADFS_SRHA_hi.rom (ADFS13SHA) - the less used parts (most *commands,
+;   bbcADFS_SRHA_hi.rom (A130SRHA) - the less used parts (most *commands,
 ;                     OSGBPB, *RUN, *CAT/*EX/*INFO, *HELP, OSWORD &70-&73);
 ;                     bank x+1, RAM or ROM
 

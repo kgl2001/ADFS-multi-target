@@ -3,7 +3,7 @@ __CONFIG_INC__:
 
 ; Build file for Master ADFS with *SCSIMAP and floppies, floppy driver apart
 ; --------------------------------------------------------------------------
-; ADFS 150smf: as 150sm (masSCSI_SM: each hard drive 0-3 can be any host
+; ADFS 1.50smf: as 1.50sm (masSCSI_SM: each hard drive 0-3 can be any host
 ; adaptor, SCSI ID and LUN, set with *SCSIMAP), with floppy drives too.  The
 ; floppy driver is in the loader ROM (masSCSI_SMF_LD), not in this image, and
 ; is called in that ROM's bank (see FloppyFar.asm).  Load this image with

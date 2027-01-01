@@ -10,9 +10,9 @@ __CONFIG_INC__:
 ; RAM bank.  As built, as standard ADFS: drive n is LUN n of SCSI ID 0 on
 ; &FC40.  Runs from sideways RAM (see HAR in hardware.inc).
 ; Two images, made by one link (see src/OVL.asm):
-;   bbcADFS_SRSM.rom    (ADFS13SSMR) - the filing system: write-enabled
+;   bbcADFS_SRSM.rom    (A130SRSMR) - the filing system: write-enabled
 ;                                     sideways RAM, any bank
-;   bbcADFS_SRSM_hi.rom (ADFS13SSM)  - overlays, and a packed copy of the
+;   bbcADFS_SRSM_hi.rom (A130SRSM)  - overlays, and a packed copy of the
 ;                                     other image: RAM or ROM, any bank
 
 TARGETOS		:=	1		; 1=BBC B (also B+)

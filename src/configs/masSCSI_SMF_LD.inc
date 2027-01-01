@@ -3,14 +3,14 @@ __CONFIG_INC__:
 
 ; Build file for the loader ROM for masSCSI_SMF (see src/SWRLoad.asm)
 ; --------------------------------------------------------------------------
-; At reset it unpacks masSCSI_SMF (ADFS 150smf) into a spare sideways RAM
+; At reset it unpacks masSCSI_SMF (ADFS 1.50smf) into a spare sideways RAM
 ; bank, as the masSCSI_SM loader does, and it also holds ADFS's floppy
 ; driver (FLOPPY_BANK, see FloppyFar.asm).  It must stay in the machine:
 ; ADFS calls the driver in this ROM's bank.  The ADFS settings below are
 ; masSCSI_SMF's, which the driver is assembled with.
 
 .define LD_IMAGE "../build/masSCSI_SMF.rom"
-.define LD_TITLE "ADFS 150smf loader"
+.define LD_TITLE "ADFS 1.50smf loader"
 FLOPPY_BANK	:=	1		; this ROM holds the floppy driver
 TARGETOS		:=	3		; 3=Master
 FLOPPY		:=	1		; Floppy drives...

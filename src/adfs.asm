@@ -3,6 +3,7 @@
 		.include "os.inc"
 		.include "workspace.inc"
 		.include "hardware.inc"
+		.include "revision.inc"
 		.include "ovl.inc"
 
 		.export GenerateError
@@ -235,8 +236,16 @@ VERSION=VERBASE + (.def(PRESERVE_CONTEXT) | .def(X_IDE_HOG)) * 1 + .def(HD_IDE) 
 ;        and an adaptor check that can't select a drive while SEL is left
 ;        set (#6).  Split builds: upper title "ADFS overlay r4", a byte
 ;        shorter, so an r3 lower half (sm builds included) rejects it.
+;   r5 - REQUEST SENSE asks for 4 bytes, not 0 (SENSE_LEN4), so a SCSI-2
+;        drive that's spinning up no longer hangs ADFS.  *SCSIMAP builds:
+;        START UNIT for a stopped drive (#13).  Split builds and 1.50smf:
+;        a floppy timeout instead of a hang with no floppy drive.  1.50smf
+;        is new.  Split builds: upper title "ADFS overlay (r5)", two bytes
+;        longer, so r4 lower halves (1.30srsm included) reject it; a
+;        1.30srsm lower half now also checks the title's revision digit, so later
+;        revisions needn't move it.  One-digit revisions (OVL.asm).
 .if .def(SWRAM_SPLIT) || .def(SCSI_IDS)
-ADFS_REVISION = 4
+ADFS_REVISION = REVISION_NUM		; src/includes/revision.inc
 .endif
 ; HA_ROOM: the split multi-adaptor build, which moves a little more into its
 ; overlays to make room for the adaptor code (see SCSI_UseHA)
@@ -8190,7 +8199,7 @@ LA10E:		lda	#$60
 LA113:		ldx	#<LA12A
 		ldy	#>LA12A				; Point to control block
 		jsr	CommandExecXY				; Do command &1B - park heads
-.if .def(SWRAM_SPLIT) || .def(SCSI_MULTI_HA)	; (no room in 1.30id, 150id)
+.if .def(SWRAM_SPLIT) || .def(SCSI_MULTI_HA)	; (no room in 1.30id, 1.50id)
 		beq	@parked				; Once more if it failed: a SCSI
 		ldx	#<LA12A				; drive's first command after a
 		ldy	#>LA12A				; reset gets 'unit attention', and

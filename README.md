@@ -113,13 +113,19 @@ other people's builds. In the scheme described in src/adfs.asm (after JGH), the 
 digit's top three bits are the driver type, as a number: 000 SCSI, 001 IDE, 010
 Dossytronics SCSI2, 011 MMC, 100 drivers in a parallel ROM (Dave Hitchens' builds); 101-111
 would make the digit 10-15, so can't be used. So these builds keep the base version (1.30,
-or 150 on the Master) and are marked by letters after it, in the version text only. The
+or 1.50 on the Master) and are marked by letters after it, in the version text only. The
 binary version at &8008 stays the BCD of the last two digits (&30, &50). The text form is
 X.YZ(comments)(space)(rN).
 
+This README (and the source comments) call each build by its version as *HELP shows it:
+1.30srsm, 1.50sm and so on. The version string in the ROM header keeps each original's
+form, "1.30" in Acorn's Model B ADFS and "150" in the Master's, so there it reads
+"1.30srsm" and "150sm". Release files have no dot (it separates directories in Acorn
+filing systems): A130SRSM, A150SM (see "Release files" below).
+
 Whether ADFS raises PAGE is shown by its workspace byte ?(&DF0+ROM): &00-&3F workspace in
 main memory, &40-&7F disabled, &80-&BF hidden in sideways ROM space, &C0-&FF Hazel. The
-split builds (sr) hold &BF there: their private page, &BF00 in their own bank.
+split builds hold &BF there: their private page, &BF00 in their own bank.
 
 | Letters | Meaning
 |---------|------------------------------------------------------------------------------
@@ -129,8 +135,8 @@ split builds (sr) hold &BF there: their private page, &BF00 in their own bank.
 | sm      | each hard drive mapped to any adaptor, SCSI ID and LUN with *SCSIMAP
 
 *HELP adds a revision, as in JGH's "1.33r23": the number and letters say what the ROM is,
-and the revision which release of it, e.g. "Advanced DFS 1.30srid r3". All these builds
-share one revision number (ADFS_REVISION in src/adfs.asm), and each release is tagged in
+and the revision which release of it, e.g. "Advanced DFS 1.30srid r5". All these builds
+share one revision number (REVISION_NUM in src/includes/revision.inc), and each release is tagged in
 git.
 
 - r1: first release.
@@ -141,33 +147,77 @@ git.
   the two can be in any banks (see "Self-loading" below). r2 and r3 don't mix:
   an r2 RAM image rejects an r3 ROM ("No ADFS overlays"), and an r3 ROM won't install
   its RAM image while an r2 one is present. Use a matching ROM and RAM image.
-  The single-ROM builds only change their revision text; the Master ones (150ha, 150sm)
+  The single-ROM builds only change their revision text; the Master ones (1.50ha, 1.50sm)
   also get loader ROMs (see "Self-loading" below).
-- r4: *SCSIMAP builds (srsm, 150sm): drives with 512-byte blocks (`*SCSIMAP ... 512`).
-  Multi-adaptor builds (srha, 150ha, srsm, 150sm): the adaptor check waits for the bus
+- r4: *SCSIMAP builds (1.30srsm, 1.50sm): drives with 512-byte blocks (`*SCSIMAP ... 512`).
+  Multi-adaptor builds (1.30srha, 1.50ha, 1.30srsm, 1.50sm): the adaptor check waits for the bus
   to be free, so a drive that's slow to release the bus no longer causes 'Not found' or
   'No directory'; and it can't select a drive after a selection timed out, so the other
   drives keep working without BREAK. Split builds: the ROM's title is "ADFS overlay
   r4" (a byte shorter), so an r3 RAM image rejects an r4 ROM ("No ADFS overlays")
   rather than running with the wrong overlays. To upgrade, clear the RAM image's bank
   (or reload it) and press BREAK. The other builds only change their revision text.
+- r5: SCSI-2 drives: REQUEST SENSE asks for 4 bytes, not 0, so a drive that's stopped or
+  still spinning up (a Seagate ST39173, say) no longer hangs ADFS at BREAK; the *SCSIMAP
+  builds then start it and wait (#13), the others give Disc error 70 (see "SCSI-2
+  drives" below). In every build but 1.30id and 1.50id, which have no room. No floppy
+  drive: 1.50smf and the Model B split builds give 'Not found' after a few seconds
+  instead of hanging (see "No floppy drive" below). New: 1.50smf, *SCSIMAP on the
+  Master with floppies. Split builds: the ROM's title is "ADFS overlay (r5)", two bytes
+  longer, so every r4 RAM image rejects an r5 ROM ("No ADFS overlays"), and the 1.30srsm
+  RAM image now also checks the revision in the title, so later revisions needn't move
+  anything. To upgrade, clear the RAM image's bank (or reload it) and press BREAK; on the
+  Master, clear the bank holding an r4 1.50sm or 1.50ha image, as the loader keeps any
+  copy it finds. Release files have new names (see "Release files" below). 1.30id and
+  1.50id only change their revision text.
 
-| Build        | Version text | *HELP          | &8008
-|--------------|--------------|----------------|------
-| bbcSCSI_ID   | 1.30id       | 1.30id r4      | &30
-| masSCSI_ID   | 150id        | 1.50id r4      | &50
-| bbcADFS_SR   | 1.30sr       | 1.30sr r4      | &30
-| bbcADFS_SRID | 1.30srid     | 1.30srid r4    | &30
-| bbcADFS_SRHA | 1.30srha     | 1.30srha r4    | &30
-| masSCSI_HA   | 150ha        | 1.50ha r4      | &50
-| bbcADFS_SRSM | 1.30srsm     | 1.30srsm r4    | &30
-| masSCSI_SM   | 150sm        | 1.50sm r4      | &50
-| masSCSI_SMF  | 150smf       | 1.50smf r4     | &50
+| Build        | ROM header version | *HELP       | &8008 | Release files (see below)
+|--------------|--------------------|-------------|-------|--------------------------
+| bbcSCSI_ID   | 1.30id             | 1.30id r5   | &30   | A130ID
+| masSCSI_ID   | 150id              | 1.50id r5   | &50   | A150ID
+| bbcADFS_SR   | 1.30sr             | 1.30sr r5   | &30   | A130SR, A130SRR
+| bbcADFS_SRID | 1.30srid           | 1.30srid r5 | &30   | A130SRID, A130SRIDR
+| bbcADFS_SRHA | 1.30srha           | 1.30srha r5 | &30   | A130SRHA, A130SRHAR
+| masSCSI_HA   | 150ha              | 1.50ha r5   | &50   | A150HA, A150HAR
+| bbcADFS_SRSM | 1.30srsm           | 1.30srsm r5 | &30   | A130SRSM, A130SRSMR
+| masSCSI_SM   | 150sm              | 1.50sm r5   | &50   | A150SM, A150SMR
+| masSCSI_SMF  | 150smf             | 1.50smf r5  | &50   | A150SMF, A150SMFR
 
 These four builds also set up the extended vectors differently. The original code
 writes the ROM number into every byte of its table that is &FF, so a filing system
 routine whose address had an &FF byte (e.g. &A5FF) got a wrong vector; that happened to
 OSGBPB while these builds were being made. The table now holds just the addresses.
+
+## Release files
+
+Each release has the ROMs as files with no extension, named A (ADFS), the version
+without its dot and the build letters, ready for a file server, a ROM programmer or an
+emulator. The plain name is the one to install; a name ending in R is the image for
+sideways RAM, for loading by hand:
+
+| Build    | Install this                      | Sideways RAM image, by hand
+|----------|-----------------------------------|----------------------------------
+| 1.30id   | A130ID (ROM)                      | -
+| 1.30sr   | A130SR (ROM: installs A130SRR)    | A130SRR (the RAM image)
+| 1.30srid | A130SRID (ROM)                    | A130SRIDR
+| 1.30srha | A130SRHA (ROM)                    | A130SRHAR
+| 1.30srsm | A130SRSM (ROM)                    | A130SRSMR
+| 1.50id   | A150ID (ROM)                      | -
+| 1.50ha   | A150HA (loader: installs A150HAR) | A150HAR (the image)
+| 1.50sm   | A150SM (loader)                   | A150SMR
+| 1.50smf  | A150SMF (loader, which stays in use for the floppies) | A150SMFR
+
+A Model B split build's ROM stays in use (it holds the overlays), and so does 1.50smf's
+loader (it holds the floppy driver); the 1.50ha and 1.50sm loaders are only needed at
+reset. Up to r4 the files were named ADFS130SR, ADFS13SID, ADFS13SHA, ADFS13SSM (each
+with an R form), bbcSCSI_ID, masSCSI_ID, masSCSI_HA, masSCSI_SM, masHA_LDR and masSM_LDR.
+
+The release also has disc images with the same files: a DFS disc for each machine
+(`adfs-r5-modelb.ssd`, `adfs-r5-master.ssd`), where DFS's seven-character names leave
+out the A and the version (SRSM, SRSMR, SMF...), and an ADFS disc with everything
+(`adfs-r5.adf`, ADFS M: 320K, 80 tracks single sided; in directories B and M). Each has a short 40-column README (`*TYPE README`;
+the Model B's ADFS has no *TYPE, so read it there from the DFS disc). `make discs`
+builds them (scripts/mkdiscs.py).
 
 ## Check a new SCSI drive's sector size before ADFS uses it
 
@@ -198,7 +248,7 @@ A drive with 256-byte sectors that hasn't been prepared for ADFS is safe: ADFS r
 'Broken directory', and *FREE (which always shows the current drive) shows nonsense,
 until HDFORM is run on it.
 
-## SCSI drives at SCSI IDs - ADFS 1.30id (BBC) and 150id (Master)
+## SCSI drives at SCSI IDs - ADFS 1.30id (BBC) and 1.50id (Master)
 
 bbcSCSI_ID and masSCSI_ID are ADFS 1.30 and 1.50 with hard drive n at SCSI ID n, LUN 0,
 instead of LUN n of an ACB-4000 type controller at SCSI ID 0. This is for SCSI drives that
@@ -226,14 +276,14 @@ of each:
 
 | Part  | File                          | Release name  | Contents
 |-------|-------------------------------|---------------|-----------------------------------
-| lower | bbcADFS_SR.rom                | ADFS130SRR    | the filing system and its workspace
-| upper | bbcADFS_SR_hi.rom             | ADFS130SR     | overlays, and a packed copy of the RAM image
-| lower | bbcADFS_SRID.rom              | ADFS13SIDR    | as above, SCSI IDs
-| upper | bbcADFS_SRID_hi.rom           | ADFS13SID     |
-| lower | bbcADFS_SRHA.rom              | ADFS13SHAR    | as above, one drive per host adaptor
-| upper | bbcADFS_SRHA_hi.rom           | ADFS13SHA     |
-| lower | bbcADFS_SRSM.rom              | ADFS13SSMR    | as above, drive mapping (*SCSIMAP)
-| upper | bbcADFS_SRSM_hi.rom           | ADFS13SSM     |
+| lower | bbcADFS_SR.rom                | A130SRR       | the filing system and its workspace
+| upper | bbcADFS_SR_hi.rom             | A130SR        | overlays, and a packed copy of the RAM image
+| lower | bbcADFS_SRID.rom              | A130SRIDR     | as above, SCSI IDs
+| upper | bbcADFS_SRID_hi.rom           | A130SRID      |
+| lower | bbcADFS_SRHA.rom              | A130SRHAR     | as above, one drive per host adaptor
+| upper | bbcADFS_SRHA_hi.rom           | A130SRHA      |
+| lower | bbcADFS_SRSM.rom              | A130SRSMR     | as above, drive mapping (*SCSIMAP)
+| upper | bbcADFS_SRSM_hi.rom           | A130SRSM      |
 
 Each build is a ROM and a RAM image. The ROM (overlays, and a packed copy of the RAM image)
 has the plain release name: from r3 it's the only file most people need. The RAM image (the
@@ -307,7 +357,7 @@ it gives at ID 0).
   of the bus after a command was still driving the data lines, so the test failed and
   the next command (often the part-sector read at the end of a file load) gave 'Not
   found', 'No directory' or a confused directory. This applies to all four multi-adaptor
-  builds (srha, 150ha, srsm, 150sm).
+  builds (1.30srha, 1.50ha, 1.30srsm, 1.50sm).
 - A selection that no drive answers leaves the adaptor's SEL line set (only the target's
   BSY, or reset, clears it). Since r4 the adaptor check writes &80 and &00 rather than
   &5A and &A5, so it can't select a drive while SEL is left set (&80 selects only ID 7,
@@ -320,15 +370,15 @@ it gives at ID 0).
   overlay that uses them, the *HELP banner moved into its overlay, and two more error
   messages moved to bank x+1.
 
-masSCSI_HA (150ha) is the same for the Master, as a single 16K ROM. Master ADFS already
+masSCSI_HA (1.50ha) is the same for the Master, as a single 16K ROM. Master ADFS already
 keeps its workspace in its own RAM, so it doesn't need splitting, but to make room it
 has no floppy drivers: drives 4-7 give 'Not found'. Load it into sideways RAM (banks
 4-7); run from ROM it can't change its adaptor addresses, so only drive 0 (&FC40) works.
 
-## ADFS 1.30srsm / 150sm - drive mapping with *SCSIMAP
+## ADFS 1.30srsm / 1.50sm - drive mapping with *SCSIMAP
 
 bbcADFS_SRSM (Model B, split, as 1.30srha) and masSCSI_SM (Master, single ROM, no floppy,
-as 150ha) let each hard drive 0-3 be any host adaptor (&FC40, &FC44, &FC48, &FC4C), SCSI
+as 1.50ha) let each hard drive 0-3 be any host adaptor (&FC40, &FC44, &FC48, &FC4C), SCSI
 ID (0-7) and LUN (0-7):
 
     *SCSIMAP                    show the mapping
@@ -362,7 +412,7 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   256-byte sectors ADFS uses. With 512 in the mapping, ADFS keeps each of its 256-byte
   sectors in one 512-byte block, writing it to both halves and reading both halves into
   the same page, so ADFS sector n is block n and the drive gives half its
-  space (still up to &1FFFFF sectors, 512MB). *SCSIMAP shows such drives with 512 at
+  space (still up to &200000 sectors, numbered 0 to &1FFFFF: 512MB). *SCSIMAP shows such drives with 512 at
   the end. Format one with HDFORM from the BeebSCSI host adaptor utilities: it offers
   to keep 512-byte blocks instead of a low-level format. A drive's discs aren't
   interchangeable between the two settings, and a 512-byte drive mapped without 512
@@ -374,14 +424,14 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   leaving out the cursor-right-at-BREAK check (A+BREAK and F+BREAK still work), and
   (since r4) keeping copies of two small filename routines in the overlays that use them.
 
-## ADFS 150smf - *SCSIMAP with floppies on the Master
+## ADFS 1.50smf - *SCSIMAP with floppies on the Master
 
-masSCSI_SMF (150smf) is 150sm with floppy drives 4-7 back. To make room, the floppy
-driver isn't in the ADFS image: it's in the image's loader ROM (masSMFLDR, see below),
+masSCSI_SMF (1.50smf) is 1.50sm with floppy drives 4-7 back. To make room, the floppy
+driver isn't in the ADFS image: it's in the image's loader ROM (A150SMF, see below),
 and ADFS calls it in the loader's bank. The loader must stay in the machine, in a ROM
 socket or a sideways RAM bank, and the image goes into a spare sideways RAM bank, so it
-takes two banks to 150sm's one; the loader also holds the packed image, so nothing is
-*SRLOADed. Everything else is as 150sm: *SCSIMAP, 512-byte drives, and the same
+takes two banks to 1.50sm's one; the loader also holds the packed image, so nothing is
+*SRLOADed. Everything else is as 1.50sm: *SCSIMAP, 512-byte drives, and the same
 drive numbers (drives 0-3 hard drives, 4-7 floppies, or 0-7 floppies with no hard drive).
 
 - On a Master all of ADFS's workspace is in HAZEL (&C000-&DFFF), which code in any
@@ -393,9 +443,9 @@ drive numbers (drives 0-3 hard drives, 4-7 floppies, or 0-7 floppies with no har
   command block that ADFS keeps in its own image is copied to the stack for the call,
   as the driver can't see ADFS's bank from its own.
 - At every reset, the loader writes its own bank number into the ADFS image (also when
-  it finds the image already there), so it can be in any bank. If 150smf is loaded some
+  it finds the image already there), so it can be in any bank. If 1.50smf is loaded some
   other way, the hard drives work but the floppies give 'Not found'.
-- As with 150sm, *UNPLUG the built-in ADFS (bank 13 on a Master 128).
+- As with 1.50sm, *UNPLUG the built-in ADFS (bank 13 on a Master 128).
 
 ## SCSI-2 drives: REQUEST SENSE asks for 4 bytes (SENSE_LEN4)
 
@@ -407,12 +457,12 @@ SCSI-1 mode (option 9) fixes that only once the drive is running: a drive keeps 
 setting on the disc, and a Seagate ST39173 sends nothing until it has spun up, so it hung
 ADFS at BREAK while it spun up, or when stopped (Enable Motor Start fitted). With
 SENSE_LEN4 ADFS asks for 4, which every drive reads as four bytes; the *SCSIMAP builds then
-see 'not ready' and start the drive. In the Model B split builds and 150sm, 150ha, 150smf.
+see 'not ready' and start the drive. In the Model B split builds and 1.50sm, 1.50ha, 1.50smf.
 To make room in the split builds, they also share the channel pointer sum (ChanSectorPtr,
 TRIM_SHARED), and their boot strings (*OPT 4) sit just after the ROM header
 (BOOTSTR_SEG), where a change can't push them across a page.
 
-## No floppy drive: a timeout instead of a hang (150smf and the Model B split builds)
+## No floppy drive: a timeout instead of a hang (1.50smf and the Model B split builds)
 
 With no floppy drive connected (or a drive that gives no index pulses without a disc),
 the 1770 never finishes spinning the motor up, so the command never ends and ADFS waits
@@ -420,7 +470,8 @@ for ever: at BREAK on a Master configured DIR with no hard drive, or at the firs
 to a floppy drive (with no hard drive, drive 0 is floppy drive 0). Acorn's ADFS 1.30 and
 1.50 do the same, and *CONFIGURE NODIR only avoids it at BREAK.
 
-In 150smf and the Model B split builds (1.30sr, srid, srha, srsm: FLOPPY_TIMEOUT), each
+In 1.50smf and the Model B split builds (1.30sr, 1.30srid, 1.30srha, 1.30srsm:
+FLOPPY_TIMEOUT), each
 floppy command gives up after 5 seconds -
 longer than any real one: motor spin-up 1.2s, a restore from track 79 at the slowest
 step rate 2.4s, or five revolutions looking for a sector - and reports 'Not found', as
@@ -429,14 +480,14 @@ starts within about a second of a timeout fails at once, so a whole operation (a
 or mounting at BREAK) gives its error after one timeout; a command typed later gets the
 full 5 seconds again, in case a disc has been put in. After an error at BREAK the Master
 shows its * prompt, as it does after any disc error at BREAK. It takes 39 bytes of the
-Model B's lower bank; to make room, srid, srha and srsm also share some duplicated code
+Model B's lower bank; to make room, 1.30srid, 1.30srha and 1.30srsm also share some duplicated code
 (TRIM_SHARED, 45 bytes: the same code reached by a branch or jmp instead of a second copy,
 checked by running the same tests on the old and new ROMs and comparing the output and
-disc images). 1.30id and 150id don't have room for it.
+disc images). 1.30id and 1.50id don't have room for it.
 
 ## Self-loading - the ROM installs the RAM image, and loader ROMs for the Master
 
-Each Model B split build's ROM (ADFS130SR, ADFS13SID, ADFS13SHA, ADFS13SSM) carries a
+Each Model B split build's ROM (A130SR, A130SRID, A130SRHA, A130SRSM) carries a
 packed copy of its RAM image, and since r3 the two can be in any banks. So with the ROM in
 EPROM, the RAM image's bank can be plain sideways RAM that loses its contents at
 power-off: no *SRLOAD, and no other filing system needed to load ADFS.
@@ -460,32 +511,35 @@ power-off: no *SRLOAD, and no other filing system needed to load ADFS.
 - With IBOS, *CONFIGURE FILE names a bank: if the RAM image ends up in some other bank,
   configure that bank. To put the RAM image in a particular bank, *SRLOAD it there (and
   clear any copy that was loaded elsewhere) and press BREAK: the ROM finds it.
-- If a RAM image of another revision is present (e.g. r3 with an r4 ROM), the ROM does
+- If a RAM image of another revision is present (e.g. r4 with an r5 ROM), the ROM does
   nothing, and that RAM image reports "No ADFS overlays": reload it, or clear its bank,
   to upgrade.
 - A bank of sideways RAM holding data with no ROM header (a RAM disc, say) looks empty, so
   it could be overwritten if it's the bank below the ROM, or the highest free one
   when that isn't free.
 
-The Master builds that need sideways RAM (masSCSI_SM, masSCSI_HA) are single 16K images,
+The Master builds that need sideways RAM (masSCSI_SM, masSCSI_HA, masSCSI_SMF) are single 16K images,
 so there's no ROM half to carry them. Instead there's a loader ROM for each:
 
 | File                  | Release name | Loads
 |-----------------------|--------------|-----------------------------
-| masSCSI_SM_LD.rom     | masSM_LDR    | masSCSI_SM (ADFS 150sm)
-| masSCSI_HA_LD.rom     | masHA_LDR    | masSCSI_HA (ADFS 150ha)
-| masSCSI_SMF_LD.rom    | masSMFLDR    | masSCSI_SMF (ADFS 150smf), and holds its floppy driver
+| masSCSI_SM_LD.rom     | A150SM       | masSCSI_SM (ADFS 1.50sm), released as A150SMR
+| masSCSI_HA_LD.rom     | A150HA       | masSCSI_HA (ADFS 1.50ha), released as A150HAR
+| masSCSI_SMF_LD.rom    | A150SMF      | masSCSI_SMF (ADFS 1.50smf), released as A150SMFR; and holds its
+|                       |              | floppy driver, so it stays in use (see 1.50smf above)
 
 Put the loader ROM in any bank. At the first service call after a reset, the loader looks
 for the image in every bank (even *UNPLUGged), and if there's no copy, unpacks the image into the bank directly below itself if that has no table entry, no
 valid ROM header and can be written to, or else into the highest other bank that does, and
 enters it in the table. It then clears its own table entry, so it isn't
-called again until the next reset. The MOS offers each service call to the banks from 15
+called again until the next reset (the 1.50smf loader's bank is still used: ADFS calls
+its floppy driver there directly, without the ROM table). The MOS offers each service call to the banks from 15
 down: a copy below the loader is offered the current call next, and a copy above it (which
 the MOS has already passed) is handed the call by the loader, which returns its reply. So
 the copy sees every call of the reset, and no BREAK is needed. Unlike ZMMFS, which copies
 itself again at every power-on and CTRL-BREAK, the loader never writes over a copy that's
-already there, so *SCSIMAP settings in battery-backed RAM are kept.
+already there, so *SCSIMAP settings in battery-backed RAM are kept. That includes a copy
+of another revision: to upgrade, clear that bank and press BREAK.
 
 The packing is done after linking by scripts/lzpack.py (an LZ format with gamma-coded
 lengths, about 55-70% of the original size); src/includes/unpack.inc is the 6502 unpacker,
@@ -496,6 +550,7 @@ Model B ROMs, page &09 for the loaders).
 # Building
 
     make roms       build every ROM into build/ (and the release-named copies)
+    make discs      the release disc images, in build/ (see "Release files")
     make check      also check the overlay rules of the split builds
     make            roms, plus an .ssd of them and comparison disassemblies
 
@@ -506,14 +561,14 @@ Model B ROMs, page &09 for the loaders).
   scripts/lzpack.py twice on the ROM: `copy` puts the first 16 bytes of the RAM image's
   OVL_Reset at SL_Sig (how the ROM recognises its own RAM image), and `embed` packs the
   whole 16K RAM image into the ROM at SL_Blob, the end of the overlays. The release-named
-  copies (ADFS13SSM = the ROM, ADFS13SSMR = the RAM image, etc.) are made after that.
-- Master loader ROMs (masSCSI_SM_LD, masSCSI_HA_LD, released as masSM_LDR and masHA_LDR):
+  copies (A130SRSM = the ROM, A130SRSMR = the RAM image, etc.) are made after that.
+- Master loader ROMs (masSCSI_SM_LD, masSCSI_HA_LD, released as A150SM and A150HA):
   the top-level Makefile builds the image (masSCSI_SM / masSCSI_HA) first, then always
   rebuilds the loader: src/SWRLoad.asm takes the image's header with .incbin, and after
   linking, src/Makefile runs `lzpack.py embed` to pack the image into the loader at
   SL_Blob. The image each loader carries is set by LDIMG_<name> in src/Makefile, and its
   title by LD_TITLE in src/configs/<name>.inc.
-- masSCSI_SMF_LD (masSMFLDR) also links the floppy driver, and the far-call code at
+- masSCSI_SMF_LD (A150SMF) also links the floppy driver, and the far-call code at
   &BF00 (link script swrload_flp), so the packed image must end before it:
   LDEND_masSCSI_SMF_LD in src/Makefile names the symbol it must stop at. Its config
   repeats masSCSI_SMF's settings, which the driver is assembled with: keep the two
