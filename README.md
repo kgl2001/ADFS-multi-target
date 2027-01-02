@@ -157,10 +157,12 @@ git.
   r4" (a byte shorter), so an r3 RAM image rejects an r4 ROM ("No ADFS overlays")
   rather than running with the wrong overlays. To upgrade, clear the RAM image's bank
   (or reload it) and press BREAK. The other builds only change their revision text.
-- r5: *SCSIMAP builds: a SCSI-2 drive that's still spinning up after power-on, or
-  stopped by *BYE, no longer gives Disc error 70 at :0/000200. ADFS didn't recognise its
-  'not ready' and used up its retries at once; now it sends the drive START UNIT and
-  retries for about 20s (see "ADFS 1.30srsm / 1.50sm" below) (#13). SCSI-2 drives:
+- r5: *SCSIMAP builds: a drive that's still spinning up after power-on, or stopped by
+  *BYE, no longer gives Disc error 70 at :0/000200. Most drives since the ACB-4000, in
+  SCSI-1 or SCSI-2 mode, report errors in the extended form (error code &70); ADFS
+  didn't recognise the 'not ready' in it and used up its retries at once. Now it sends
+  the drive START UNIT and retries for about 20s (see "ADFS 1.30srsm / 1.50sm" below)
+  (#13). SCSI-2 drives:
   REQUEST SENSE asks for 4 bytes, not 0, so such a drive (a Seagate ST39173, say) no
   longer hangs ADFS at BREAK; the *SCSIMAP builds wait for it, the others give Disc
   error 70 (see "SCSI-2 drives" below). In every build but 1.30id and 1.50id, which
@@ -407,8 +409,10 @@ controllers with two LUNs each, one drive per adaptor, or any mix.
   Model B build can't run with its bank write-protected anyway: its workspace is there.)
 - The drive's LUN goes in each command and in Request Sense; selection uses the mapped
   ID, with the same 'Not found' handling as 1.30srha.
-- A SCSI-2 drive that's stopped (after *BYE) or still spinning up after power-on reports
-  'not ready' (Disc error 70 at :0/0002xx, the sense key in the middle byte). ADFS then
+- A drive that's stopped (after *BYE) or still spinning up after power-on reports 'not
+  ready'. Most drives since the ACB-4000, in SCSI-1 or SCSI-2 mode, report it in the
+  extended form, which ADFS alone shows as Disc error 70 at :0/0002xx (&70 is the
+  extended form's code, and the sense key lands in the middle byte). ADFS then
   sends it START UNIT, which normally waits until the drive is up to speed, and pauses
   about 1.2s before each retry (Escape ends the pause), so the 16 retries cover about
   20s: enough for a drive that has only just been powered on and is still testing itself,
