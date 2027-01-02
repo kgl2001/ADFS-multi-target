@@ -157,10 +157,15 @@ git.
   r4" (a byte shorter), so an r3 RAM image rejects an r4 ROM ("No ADFS overlays")
   rather than running with the wrong overlays. To upgrade, clear the RAM image's bank
   (or reload it) and press BREAK. The other builds only change their revision text.
-- r5: SCSI-2 drives: REQUEST SENSE asks for 4 bytes, not 0, so a drive that's stopped or
-  still spinning up (a Seagate ST39173, say) no longer hangs ADFS at BREAK; the *SCSIMAP
-  builds then start it and wait (#13), the others give Disc error 70 (see "SCSI-2
-  drives" below). In every build but 1.30id and 1.50id, which have no room. No floppy
+- r5: *SCSIMAP builds: a SCSI-2 drive that's still spinning up after power-on, or
+  stopped by *BYE, no longer gives Disc error 70 at :0/000200. ADFS didn't recognise its
+  'not ready' and used up its retries at once; now it sends the drive START UNIT and
+  retries for about 20s (see "ADFS 1.30srsm / 1.50sm" below) (#13). SCSI-2 drives:
+  REQUEST SENSE asks for 4 bytes, not 0, so such a drive (a Seagate ST39173, say) no
+  longer hangs ADFS at BREAK; the *SCSIMAP builds wait for it, the others give Disc
+  error 70 (see "SCSI-2 drives" below). In every build but 1.30id and 1.50id, which
+  have no room. *BYE sends the park command again if the drive reports an error, so a
+  drive not used since BREAK stops first time (#11). No floppy
   drive: 1.50smf and the Model B split builds give 'Not found' after a few seconds
   instead of hanging (see "No floppy drive" below). New: 1.50smf, *SCSIMAP on the
   Master with floppies. Split builds: the ROM's title is "ADFS overlay (r5)", two bytes
